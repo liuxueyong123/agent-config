@@ -20,6 +20,21 @@
 
 【保留新增／复用／调整，让读者先看清本次变更。触发与次数只写摘要，具体条件在对应事件小节展开。】
 
+【先用一句话说明下图展示哪条用户路径，再给触发全景图：实线连接用户操作与业务结果，虚线标出在该位置记录的事件。全文所有 Mermaid 图都复制本图的 `init` 行和 `classDef` 两行，只改图的内容；节点超过约 12 个时按阶段拆图。节点 ID 使用英文驼峰名，避开 `click`、`end`、`style`、`class` 等 Mermaid 关键字。】
+
+```mermaid
+%%{init: {"theme": "base", "htmlLabels": false, "fontFamily": "PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Inter, sans-serif", "themeVariables": {"fontFamily": "PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Inter, sans-serif", "fontSize": "14px", "primaryColor": "#EEF2FF", "primaryBorderColor": "#6366F1", "primaryTextColor": "#1E293B", "lineColor": "#94A3B8", "secondaryColor": "#F1F5F9", "tertiaryColor": "#FFFFFF"}, "flowchart": {"padding": 16, "nodeSpacing": 40, "rankSpacing": 48, "curve": "basis", "wrappingWidth": 360}}}%%
+flowchart LR
+  enter["用户进入【页面】"] --> show["【入口】出现在可见区域"]
+  show --> pressButton["用户点击【按钮】"]
+  pressButton --> result["【业务结果，如任务创建成功】"]
+  show -. 记录 .-> exposureEvent(["【module_exposure】"])
+  pressButton -. 记录 .-> buttonEvent(["【module_click】"])
+  classDef event fill:#ECFDF5,stroke:#10B981,stroke-width:1.5px,color:#065F46
+  classDef skip fill:#F8FAFC,stroke:#CBD5E1,stroke-dasharray:4 3,color:#64748B
+  class exposureEvent,buttonEvent event
+```
+
 | 事件中文名 | 英文事件名 | 新增／复用／调整 | 触发时机 | 记录次数与去重规则 | 口径确认状态 |
 | --- | --- | --- | --- | --- | --- |
 | 【中文名】 | `event_name` | 【类别】 | 【可判断的触发时刻】 | 【每次什么记录几次／去重对象】 | 【建议／已确认；关联待确认项编号】 |
@@ -46,7 +61,7 @@
 
 ## 4. 逐事件说明
 
-【每个事件占一个三级标题，4.1、4.2 等依次增加，内部使用加粗标签，不再增加编号标题。简单事件保留含义、触发与次数、必要参数即可；复杂事件按需增加取值字典和典型场景示例。省略共用章节时同步调整本节与后续编号。】
+【每个事件占一个三级标题，4.1、4.2 等依次增加，内部使用加粗标签，不再增加编号标题。简单事件保留含义、触发与次数、必要参数即可；复杂事件按需增加触发流程图、取值字典和典型场景示例。省略共用章节时同步调整本节与后续编号。】
 
 ### 4.1 【事件中文名】 · `event_name`
 
@@ -66,6 +81,22 @@
 - 【具体反例二；按实际需要增减，不为填表臆造场景】
 
 **记录次数**：【一句话说明每次什么记录几次；如果重试、返回或重新打开的规则不同，分别用短列表补充。不要描述 Hook、闭包等实现机制。】
+
+**触发流程图**
+
+【有多个分支、多阶段时机或去重状态时保留，单一动作的简单事件省略。图前一句话说明它回答什么；分支用 `flowchart`，前后端或异步时机用 `sequenceDiagram` 并以 `Note` 标出记录点，去重与重置用 `stateDiagram-v2`。图中每个出口都要能在上方触发、不触发条件中找到对应文字。】
+
+```mermaid
+%%{init: {"theme": "base", "htmlLabels": false, "fontFamily": "PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Inter, sans-serif", "themeVariables": {"fontFamily": "PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Inter, sans-serif", "fontSize": "14px", "primaryColor": "#EEF2FF", "primaryBorderColor": "#6366F1", "primaryTextColor": "#1E293B", "lineColor": "#94A3B8", "secondaryColor": "#F1F5F9", "tertiaryColor": "#FFFFFF"}, "flowchart": {"padding": 16, "nodeSpacing": 40, "rankSpacing": 48, "curve": "basis", "wrappingWidth": 360}}}%%
+flowchart TD
+  action["用户点击【按钮】"] --> check{"【前置条件是否满足】"}
+  check -- 是 --> record(["记录【event_name】"])
+  check -- 否 --> skipReason["不记录：【具体原因】"]
+  classDef event fill:#ECFDF5,stroke:#10B981,stroke-width:1.5px,color:#065F46
+  classDef skip fill:#F8FAFC,stroke:#CBD5E1,stroke-dasharray:4 3,color:#64748B
+  class record event
+  class skipReason skip
+```
 
 **参数定义与取值规则**
 
