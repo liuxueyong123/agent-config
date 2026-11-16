@@ -6,7 +6,7 @@
 
 ## 回复语言
 
-- 所有对话回复一律使用简体中文，包括结论、总结、提问和进度说明；即使用户消息很短、工具输出为英文或上一轮误用了英文，也继续使用中文。
+- 所有对话回复一律使用简体中文，包括结论、总结、提问和进度说明；即使用户消息很短、工具输出为英文或上一轮误用了英文，也继续使用中文。长任务中穿插在工具调用之间的简短进度说明、上下文压缩之后、写完大量英文代码或处理大量英文工具输出之后最容易滑回英文，发出每条面向用户的文字前先确认是中文。
 - 代码标识符、文件路径、命令、日志和报错原文保持原样，不翻译。
 
 ## 回复原则
@@ -20,6 +20,7 @@
 
 ## 文档语言
 
+- 用户要求“整理成文档”“生成文档”时，默认写成本地 Markdown 文件，放在 `~/Documents/docs/` 下并按 `YYYY-MM-DD-主题.md` 命名，完成后给出本地路径；即使读者是产品或后端，也不创建 Claude Docs 在线文档或发布 Artifact。用户明确要求在线链接或要求更新飞书文档时按要求处理。
 - Specs 和 ADRs 的标题、正文、表格说明默认使用简体中文，除非用户明确要求其他语言。
 - 协议字段、代码标识符、类型名、文件路径和代码示例保留其原始英文形式。
 - 修改已有 Spec 或 ADR 时，同步将涉及的英文说明统一为简体中文，避免中英文正文混排。
@@ -32,7 +33,17 @@
 - 目标阅读器不支持 Mermaid 或需要导出图片时，应从 Mermaid 源码渲染生成 SVG/PNG，并保留对应的 Mermaid 源码；不得改为手工绘制 SVG。交付 Markdown 前核对结构图是否使用 Mermaid，以及导出图是否与保留的源码一致。
 - 文档中使用 Mermaid 绘图时，默认采用美观的现代风格，统一主题、配色、字体、间距、节点样式与连线，并确保层次清晰、可读性良好。
 - Mermaid 图包含中文或中英文混排时，字体栈应将当前环境可用的中文字体放在英文字体之前，例如 `PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Inter, sans-serif`；根级 `fontFamily` 与主题字体配置保持一致，避免字体回退造成文本测量宽度与实际渲染宽度不一致。
-- Mermaid 中英文混排默认使用根级 `htmlLabels: false` 以采用 SVG label，不使用已废弃的 `flowchart.htmlLabels`；为流程图设置充足的节点 `padding`，并在实际渲染后重点检查节点右边缘、换行处和长英文标识符是否被裁切，不通过手工补空格掩盖布局问题。
+- Mermaid 中英文混排默认使用根级 `htmlLabels: false` 以采用 SVG label，不使用已废弃的 `flowchart.htmlLabels`；为流程图设置充足的节点 `padding`，并在实际渲染后重点检查节点右边缘、换行处和长英文标识符是否被裁切，不通过手工补空格掩盖布局问题。长标识符被强制断行时，在 `flowchart` 配置中调大 `wrappingWidth`（例如 360）。
+- Mermaid 标签中 `<br/>` 换行后的行首不能是 `+ `、`- `、`* `、`1. `、`# `、`> ` 这类 Markdown 块语法，否则飞书渲染会报 `splitLineToFitWidth does not support newlines`，而本地 `mmdc` 测不出；换行后改用文字开头，交付前用 `grep -nE '(<br/>|\[")\s*([+*>#-]|[0-9]+\.)\s'` 扫一遍。
+- Mermaid 饼图按数值从大到小分配 `pie1`、`pie2` 等颜色，配色要按扇区大小对应，而不是按源码中的书写顺序。
+- 本机渲染校验 Mermaid 使用全局安装的 `mmdc`；它没有自带 Chrome，必须带 `-p ~/.config/mermaid-cli/puppeteer.json`（指向系统 Chrome），例如 `mmdc -i <doc.md> -o <临时目录>/out.md -e png -s 2 -p ~/.config/mermaid-cli/puppeteer.json`，再查看生成的图片。
+
+## 飞书文档
+
+- 读写飞书（Lark）文档使用已以用户身份登录的 `lark-cli`，不要用 WebFetch 或浏览器抓取；命令用法以 `lark-cli <domain> --help` 和 `lark-cli skills read lark-doc` 为准。登录失效时运行 `lark-cli auth login --domain docs,drive,wiki,markdown --no-wait --json`，把验证链接发给用户，用户确认授权后再执行 `--device-code`；device code 只能用一次。
+- **在飞书文档里画图一律使用「文本绘图」组件**渲染 Mermaid，不用画板（`<whiteboard type="mermaid">` 会转成原生画板）或普通代码块。`docs +update` 无法创建该组件：正文写完后用 `lark-cli api POST /open-apis/docx/v1/documents/<docId>/blocks/<parentId>/children` 逐张插入 `block_type: 40` 的块，`add_ons.component_type_id` 为 `blk_640017963d808005a21a6445`（Lark 国际版实测；第三方资料中的 `blk_631fefbbae02400430b8f9f4` 会一直加载），`record` 为 `JSON.stringify({ data: Mermaid 源码, theme: "default", view: "chart" })`，`view` 为 `codeChart` 时同时显示代码。该组件支持 `%%{init}%%` 主题和 `classDef`；插入后在浏览器中抽查渲染。
+- `docs +fetch` 读到文本绘图时只返回空的 `<readonly-block type="isv">`，需改用 `lark-cli api GET /open-apis/docx/v1/documents/<docId>/blocks` 读取对应块 `add_ons.record` 中的 `data`。wiki 链接对应的 docx id 取 `docs +fetch` 返回的 `document_id`。
+- 读取画板用 `lark-cli whiteboard +export --whiteboard-token <token> --output-type <type>`，按 `source`（仅当画板内只有一个 Mermaid/PlantUML 图）、`raw`（原生节点，文字和连线准确，适合手绘画板）、`svg`、`preview`（图片兜底）的顺序选择；手绘画板以 `raw` 为准，并结合 `preview` 判断布局。
 
 ## 工作方式
 
@@ -41,6 +52,7 @@
 - 对外部 API、库和框架的当前行为，优先查阅官方文档或其他一手资料。
 - 优先复用项目已有工具和成熟依赖，不重复实现通用基础设施。
 - 保持改动聚焦，不夹带无关重构；发现旁支问题时单独说明。
+- 用户粘贴 review 意见并要求“评估这些问题”时，逐条判断问题是否真实存在、是否值得修改、修改是否会扩大影响面，给出推荐修复清单，经用户确认后再改；用户说“只给结论”“先给方案”“别直接改代码”时，只输出结论或方案，不修改代码。
 - 修改 i18n 多语言文件时，**只处理本次需求涉及的 key**，保留已有 key 的顺序、分组和无关内容；新增 key 遵循所在文件的现有组织方式插入，不移动其他 key。除非用户明确要求，不主动排序、统一不同语言文件的 key 顺序、批量格式化或顺手调整无关翻译；交付前核对差异，确保没有扩大改动范围。
 - 非平凡任务拆成清晰步骤，并在耗时工作中持续提供简短进展。
 - 只有当歧义会实质改变结果且无法从本地上下文判断时才请求用户决策；其他情况采用风险最低的合理假设并明确说明。
