@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# cross-review 的单个 lane：渲染提示词；对 pi、agy 还会以只读、非交互方式运行。
+#
+# 用法：
+#   lane.sh <claude|pi|agy> review <skill> <workdir>
+#   lane.sh <claude|pi|agy> verify <workdir>
+#
+# claude：只渲染提示词并输出其路径，由编排者交给 Claude Code 子代理执行。
+# pi / agy：运行后把结果写到 <workdir>/out/<lane>.json，stderr 写到同名 .err。
+# 环境变量可临时覆盖默认值：
+#   CROSS_REVIEW_TIMEOUT    单个 lane 的超时秒数（默认 1200）
+#   CROSS_REVIEW_PI_MODEL   pi 的模型（默认 deepseek/deepseek-flash）
+#   CROSS_REVIEW_PI_THINKING pi 的 thinking 档位（默认 max）
+#   CROSS_REVIEW_AGY_MODEL  agy 的模型 ID，档位包含在 ID 中（默认 gemini-4-neon-medium；
+#                           high 档在 4000 行级的 diff 上会超过 20 分钟）
+# 模型显式固定，review 强度不随各客户端的全局默认模型变化。
+set -eo pipefail
+
+usage() {
+  printf '用法：lane.sh <claude|pi|agy> review <skill> <workdir>\n      lane.sh <claude|pi|agy> verify <workdir>\n' >&2
+  exit 2
+}
+
+[[ $# -ge 3 ]] || usage
+agent="$1"
+task="$2"
+case "$task" in
+  review)
+    [[ $# -eq 4 ]] || usage
+    skill="$3"
+    workdir="$4"
+    lane="review-$agent-$skill"
+    ;;
+  verify)
+    [[ $# -eq 3 ]] || usage
+    skill=""
+    workdir="$3"
+    lane="verify-$agent"
+    ;;
+  *) usage ;;
+esac
+case "$agent" in
+  claude | pi | agy) ;;
+  *) usage ;;
+esac
+
+workdir="$(cd "$workdir" && pwd)"
+skill_dir="$(cd "$(dirname "$0")/.." && pwd)"
+repo="$(cat "$workdir/repo.txt")"
+
+# 审查模板由共享的 quick-review 提供，复核模板是本 skill 自己的。安装后两个 skill
+# 是同级链接；直接从仓库调用时，quick-review 在仓库的 skills/ 下。
+template="$skill_dir/prompts/$task.md"
+if [[ "$task" == review ]]; then
+  template=""
+  for quick_review_dir in "$(dirname "$skill_dir")/quick-review" "$(cd "$skill_dir" && pwd -P)/../../../skills/quick-review"; do
+    if [[ -f "$quick_review_dir/prompts/review.md" ]]; then
+      template="$quick_review_dir/prompts/review.md"
+      break
+    fi
+  done
+  if [[ -z "$template" ]]; then
+    printf '找不到 quick-review 的审查模板，cross-review 需要与 quick-review 一起安装。\n' >&2
+    exit 2
+  fi
+fi
+timeout_seconds="${CROSS_REVIEW_TIMEOUT:-1200}"
+pi_model="${CROSS_REVIEW_PI_MODEL:-deepseek/deepseek-flash}"
+pi_thinking="${CROSS_REVIEW_PI_THINKING:-max}"
+agy_model="${CROSS_REVIEW_AGY_MODEL:-gemini-4-neon-medium}"
+mkdir -p "$workdir/prompts" "$workdir/out"
+
+prompt_file="$workdir/prompts/$lane.md"
+out_file="$workdir/out/$lane.json"
+err_file="$workdir/out/$lane.err"
+
+# 第一行按各客户端的方式加载 skill；复核 lane 不加载 skill。
+if [[ "$task" == review ]]; then
+  case "$agent" in
+    claude) printf '先用 Skill 工具加载 `%s` skill，再执行下文任务。\n\n' "$skill" >"$prompt_file" ;;
+    pi) printf '/skill:%s\n\n' "$skill" >"$prompt_file" ;;
+    agy) printf '/%s\n\n' "$skill" >"$prompt_file" ;;
+  esac
+else
+  : >"$prompt_file"
+fi
+sed -e "s|{{WORKDIR}}|$workdir|g" \
+  -e "s|{{REPO}}|$repo|g" \
+  -e "s|{{SKILL}}|$skill|g" \
+  -e "s|{{AGENT}}|$agent|g" \
+  "$template" >>"$prompt_file"
+
+if [[ "$agent" == claude ]]; then
+  printf 'PROMPT %s\n' "$prompt_file"
+  exit 0
+fi
+
+prompt="$(cat "$prompt_file")"
+cd "$repo"
+# 两个 CLI 在 stdin 不是终端时都会读取 stdin；继承到未关闭的管道或 socket 会一直等待，
+# 所以统一从 /dev/null 读取。
+exec </dev/null
+status=0
+case "$agent" in
+  pi)
+    # 只开放读取与搜索工具；perl alarm 代替 macOS 上缺失的 timeout 命令。
+    perl -e 'alarm shift; exec @ARGV or die "exec failed: $!"' "$timeout_seconds" \
+      pi -p --no-session --model "$pi_model" --thinking "$pi_thinking" --tools read,grep,find,ls "$prompt" >"$out_file" 2>"$err_file" || status=$?
+    ;;
+  agy)
+    # 无头模式会拒绝未放行的命令，一次拒绝就中止整个任务。这里只放行只读命令；
+    # 带 &&、| 等操作符的命令会被 agy 的安全监控拦下，所以提示词要求逐条执行。
+    # 规则按命令前缀匹配：command(git diff) 放行 git diff 开头的命令，不写通配符。
+    agy_settings='{"permissions":{"allow":["command(ls)","command(find)","command(cat)","command(head)","command(tail)","command(wc)","command(rg)","command(grep)","command(git diff)","command(git log)","command(git show)","command(git status)","command(git blame)"]}}'
+    agy_prompt="$prompt
+
+命令约束：可以直接用文件读取和搜索工具时优先用它们；确需 shell 时，每次只运行一条只读命令（ls、find、cat、head、tail、wc、rg、grep、git diff/log/show/status/blame），命令里不使用 &&、||、;、| 或重定向。"
+    agy -p "$agy_prompt" --model "$agy_model" --mode plan --settings "$agy_settings" --print-timeout "${timeout_seconds}s" >"$out_file" 2>"$err_file" || status=$?
+    ;;
+esac
+
+if [[ $status -ne 0 || ! -s "$out_file" ]]; then
+  printf 'FAILED %s exit=%s，详见 %s\n' "$lane" "$status" "$err_file"
+  tail -n 5 "$err_file" 2>/dev/null || true
+  exit 1
+fi
+printf 'DONE %s -> %s\n' "$lane" "$out_file"

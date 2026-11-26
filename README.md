@@ -1,22 +1,25 @@
 # 个人 Agent 配置
 
-通过 Git 管理个人全局规则和选定的 skill，使用软链接让 Codex、Claude Code 和 Pi 直接读取仓库中的同一份真实文件。
+通过 Git 管理个人全局规则和选定的 skill，使用软链接让 Codex、Claude Code、Pi 和 Antigravity 直接读取仓库中的同一份真实文件。
 
 ## 当前内容
 
-- `AGENTS.md`：共享全局规则，分别通过 `~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md` 和 `~/.pi/agent/AGENTS.md` 加载。
+- `AGENTS.md`：共享全局规则，分别通过 `~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`、`~/.pi/agent/AGENTS.md` 和 `~/.gemini/config/AGENTS.md` 加载。
 - `skills/code-review-and-quality/`：代码质量审查 skill，包含安全与性能检查清单。
 - `skills/code-simplification/`：保持行为不变的代码简化 skill。
 - `skills/deevid-tracking-doc/`：Deevid 埋点文档 skill，包含模板与界面元数据。
 - `skills/implementation-handoff/`：实现交接 skill。
+- `skills/quick-review/`：单模型代码 review skill，是日常说「review 一下代码」时的默认入口。新开 2 个子代理分别按上面两个审查 skill 只读审查改动，主会话逐条复核后只输出问题清单，不修改代码。不依赖 `cross-review`，在有子代理工具的客户端都能运行；其中的 `scripts/collect-diff.sh`、`scripts/split-diff.py` 和 `prompts/review.md` 同时供 `cross-review` 使用。两个 skill 按 diff 行数分档：6000 行以内一批审完，6000 到 12000 行由 `split-diff.py` 按模块自动拆成 2 批，超过 12000 行才停下来询问用户。
+- `claude/skills/cross-review/`：Claude Code 专有的跨模型代码 review skill。由 Claude Code 编排，并行启动 Claude 子代理和 `pi`、`agy` 非交互进程，按上面两个审查 skill 审查改动，交叉复核后输出需要修复的问题清单。依赖 Claude Code 的 Agent 工具，以及同级安装的 `quick-review` 提供的 diff 收集脚本和审查模板。只在显式调用或明确要求跨模型、多模型 review 时触发。
 - `pi/APPEND_SYSTEM.md`：Pi 专有的系统提示追加段，通过 `~/.pi/agent/APPEND_SYSTEM.md` 加载，用于补充过程播报等行为约束。
 - `pi/extensions/`：Pi 专有扩展，逐个链接到 `~/.pi/agent/extensions/`，当前包含 `exit-alias`、`skill-shortcuts`、`task-timer` 和 `tool-preview-lines`。
 - `pi/README.md`：Pi 专有配置说明，列出扩展依赖的内部特性与升级后的验证方法。
 - `pi/verify-internals.mjs`：校验上述内部特性是否仍然成立的脚本，升级 pi 后运行。
-- `install.sh`：为选定客户端建立全局规则、`skills/` 下所有 skill 以及 Pi 专有配置的软链接。
+- `install.sh`：为选定客户端建立全局规则、`skills/` 下所有 skill、Claude Code 专有 skill 以及 Pi 专有配置的软链接。
 - `tests/test_install.py`：在隔离目录验证安装、重复运行和冲突保护。
+- `tests/test_split_diff.py`：验证 `split-diff.py` 的模块分组、超限下钻、测试跟随源码和批次产物。
 
-以上四个 skill 在三个客户端共用同一份正文与配套资源，全局规则中的 skill 路径按当前客户端发现的实际位置解析。`pi/` 下的内容只服务 Pi，不链接到其他客户端；未列出的个人 skill、系统 skill 和客户端插件不由此仓库管理。
+`skills/` 下的 skill 在四个客户端共用同一份正文与配套资源，全局规则中的 skill 路径按当前客户端发现的实际位置解析。`claude/skills/` 下的 skill 只链接到 Claude Code，`pi/` 下的内容只服务 Pi，都不链接到其他客户端；未列出的个人 skill、系统 skill 和客户端插件不由此仓库管理。
 
 ## 在其他电脑安装
 
@@ -27,13 +30,16 @@ cd /你的路径/agent-config
 bash install.sh
 ```
 
-**默认同时安装 Codex、Claude Code 和 Pi**。三边的规则入口都直接链接到仓库中的 `AGENTS.md`，每个 skill 分别链接到各自加载目录。安装脚本根据仓库实际位置生成绝对软链接，不依赖本机用户名。
+**默认同时安装 Codex、Claude Code、Pi 和 Antigravity**。四边的规则入口都直接链接到仓库中的 `AGENTS.md`，每个 skill 分别链接到各自加载目录。安装脚本根据仓库实际位置生成绝对软链接，不依赖本机用户名。
 
 | 客户端 | 默认规则入口 | 默认 skill 目录 |
 | --- | --- | --- |
 | Codex | `${CODEX_HOME:-$HOME/.codex}/AGENTS.md` | `${CODEX_HOME:-$HOME/.codex}/skills/` |
 | Claude Code | `~/.claude/CLAUDE.md` | `~/.claude/skills/` |
 | Pi | `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/AGENTS.md` | `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/skills/` |
+| Antigravity | `~/.gemini/config/AGENTS.md` | `~/.gemini/config/skills/` |
+
+`claude/skills/` 下是依赖 Claude Code 独有能力的 skill，安装脚本只在目标包含 Claude Code 时把它们链接到 `~/.claude/skills/`。它们不能与 `skills/` 下的共享 skill 重名，重名时安装脚本在创建任何链接之前报错。
 
 `pi/` 目录只服务 Pi，安装脚本只在目标包含 Pi 时创建以下链接：
 
@@ -50,19 +56,22 @@ Pi 的扩展加载器会跟随软链接，链接后保持原文件名即可被�
 bash install.sh --target codex
 bash install.sh --target claude
 bash install.sh --target pi
+bash install.sh --target antigravity
 ```
 
-如 Codex 使用 `~/.agents/skills`，可指定其 skill 加载目录；Claude Code 的目录不受此参数影响：
+如 Codex 使用 `~/.agents/skills`，可指定其 skill 加载目录；其他客户端的目录不受此参数影响：
 
 ```bash
 bash install.sh --skills-dir "$HOME/.agents/skills"
 ```
 
-同一客户端内，每个 skill 只选择一个加载入口，避免重复显示。需要自定义配置目录时可传入 `--codex-dir /绝对路径`、`--claude-dir /绝对路径` 或 `--pi-dir /绝对路径`。
+同一客户端内，每个 skill 只选择一个加载入口，避免重复显示。需要自定义配置目录时可传入 `--codex-dir /绝对路径`、`--claude-dir /绝对路径`、`--pi-dir /绝对路径` 或 `--antigravity-dir /绝对路径`。
 
-在 Claude Code 中可使用 `/code-review-and-quality`、`/code-simplification`、`/deevid-tracking-doc` 和 `/implementation-handoff` 调用，也可根据任务自动选用。`agents/openai.yaml` 是 Codex 的界面元数据，Claude Code 和 Pi 共用的是 `SKILL.md` 及其配套资源，无需复制或转换正文。
+在 Claude Code 中可使用 `/code-review-and-quality`、`/code-simplification`、`/deevid-tracking-doc`、`/implementation-handoff`、`/quick-review` 和 `/cross-review` 调用，也可根据任务自动选用。`agents/openai.yaml` 是 Codex 的界面元数据，Claude Code、Pi 和 Antigravity 共用的是 `SKILL.md` 及其配套资源，无需复制或转换正文。
 
 Pi 的规则入口是 agent 目录下的上下文文件 `AGENTS.md`，对所有工作目录生效；skill 从 agent 目录的 `skills/` 递归发现，无需额外改 `settings.json`。在 Pi 中可用 `/skill:名称` 强制加载，或在任务匹配时自动选用。Pi 也支持共享的 `~/.agents/skills/`，本脚本默认只写入 agent 目录内的 `skills/`，避免与其他工具重复；若希望改用共享目录，可在 `settings.json` 的 `skills` 数组里追加路径。
+
+Antigravity 使用 `~/.gemini/config/` 作为全局配置目录：`~/.gemini/config/AGENTS.md` 在 Antigravity App 与 Antigravity CLI（`agy`）中对所有工作目录生效，独立 `AGENTS.md` 不使用 YAML frontmatter 且单文件上限为 24 KB；`~/.gemini/config/skills/` 下的 skill 在 Antigravity App、Antigravity CLI 与 Antigravity IDE 中共用，均支持按任务自动选用或通过 `/skill名称` 手动触发（Antigravity CLI 新增或变更 skill 后可执行 `/skills reload` 或开启新会话刷新）。Antigravity CLI 还会读取 `~/.gemini/antigravity-cli/skills/` 和 `~/.gemini/skills/`，但 Antigravity App 不读取这两个目录，因此脚本统一链接到 `~/.gemini/config/skills/`。若使用独立 Antigravity IDE 或 IDE 插件，官方文档仅列出 `~/.gemini/AGENTS.md`、`~/.gemini/GEMINI.md` 和 `~/.gemini/config/rules/*.md` 作为 IDE 全局规则入口；如需覆盖 IDE，可额外将 `~/.gemini/AGENTS.md` 链接到本仓库 `AGENTS.md`（Antigravity 会按解析后的真实路径对规则去重）。
 
 安装可重复运行，已经正确连接的目标会跳过。已有普通文件、目录、指向其他位置的链接或失效链接都会被视为冲突；脚本在创建链接前检查全部目标，遇到冲突会停止，请先检查并将冲突项备份到加载目录之外。运行中的磁盘或权限错误仍可能造成部分安装，排除原因后可以重跑。脚本适用于 macOS 和 Linux 的 Bash 环境，原生 Windows 未验证。
 
@@ -73,7 +82,7 @@ Pi 的规则入口是 agent 目录下的上下文文件 `AGENTS.md`，对所有�
 ```bash
 git status
 git diff
-git add AGENTS.md pi/ skills/ README.md install.sh tests/ .gitignore
+git add AGENTS.md claude/ pi/ skills/ README.md install.sh tests/ .gitignore
 git commit -m "chore: sync personal agent configuration"
 git push
 ```
@@ -90,7 +99,7 @@ git push
 python3 -B -m unittest discover -s tests
 ```
 
-Claude Code 支持软链接 skill 文件夹和共享规则文件，参见[官方 skill 文档](https://code.claude.com/docs/en/skills#choose-where-skills-load)与[官方规则文档](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools)。Pi 支持 agent 目录下的 `AGENTS.md` 上下文文件、`skills/` 与 `extensions/` 自动发现、`APPEND_SYSTEM.md` 系统提示追加，以及 `settings.json` 的资源路径配置，参见[配置文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md)、[skills 文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)与 [extensions 文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)。本机已验证链接与资源可读性；自动加载和手动调用仍需在新客户端会话中确认。
+Claude Code 支持软链接 skill 文件夹和共享规则文件，参见[官方 skill 文档](https://code.claude.com/docs/en/skills#choose-where-skills-load)与[官方规则文档](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools)。Pi 支持 agent 目录下的 `AGENTS.md` 上下文文件、`skills/` 与 `extensions/` 自动发现、`APPEND_SYSTEM.md` 系统提示追加，以及 `settings.json` 的资源路径配置，参见[配置文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md)、[skills 文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)与 [extensions 文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)。Antigravity 支持 `~/.gemini/config/` 下的全局 `AGENTS.md` 与 `skills/` 自动发现，参见[自定义发现文档](https://antigravity.google/docs/customization-discovery)、[规则文档](https://antigravity.google/docs/rules)与 [skills 文档](https://antigravity.google/docs/skills)。本机已验证链接与资源可读性；自动加载和手动调用仍需在新客户端会话中确认。
 
 ## 升级 Pi 后
 

@@ -16,6 +16,7 @@ class InstallTests(unittest.TestCase):
         self.codex = self.root / "codex config"
         self.claude = self.root / "claude config"
         self.pi = self.root / "pi agent"
+        self.antigravity = self.root / "antigravity config"
 
     def run_install(self, *options, repo=REPO):
         return subprocess.run(
@@ -23,7 +24,8 @@ class InstallTests(unittest.TestCase):
                 "/bin/bash", str(repo / "install.sh"),
                 "--codex-dir", str(self.codex),
                 "--claude-dir", str(self.claude),
-                "--pi-dir", str(self.pi), *options,
+                "--pi-dir", str(self.pi),
+                "--antigravity-dir", str(self.antigravity), *options,
             ],
             capture_output=True, text=True,
         )
@@ -39,6 +41,9 @@ class InstallTests(unittest.TestCase):
     def extension_names(self):
         return sorted(p.name for p in (REPO / "pi/extensions").glob("*.ts"))
 
+    def claude_only_skill_names(self):
+        return sorted(p.name for p in (REPO / "claude/skills").iterdir() if p.is_dir())
+
     def test_default_installs_all_clients_and_can_repeat(self):
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -46,6 +51,7 @@ class InstallTests(unittest.TestCase):
             (self.codex, "AGENTS.md"),
             (self.claude, "CLAUDE.md"),
             (self.pi, "AGENTS.md"),
+            (self.antigravity, "AGENTS.md"),
         ]:
             self.assert_link(config / filename, REPO / "AGENTS.md")
             for name in self.skill_names():
@@ -56,11 +62,42 @@ class InstallTests(unittest.TestCase):
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_claude_only_skills_install_only_for_claude(self):
+        names = self.claude_only_skill_names()
+        self.assertIn("cross-review", names)
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in names:
+            self.assert_link(self.claude / "skills" / name, REPO / "claude/skills" / name)
+            for other in (self.codex, self.pi, self.antigravity):
+                self.assertFalse((other / "skills" / name).exists(), str(other))
+                self.assertFalse((other / "skills" / name).is_symlink(), str(other))
+        for client, config in [("codex", self.codex), ("pi", self.pi), ("antigravity", self.antigravity)]:
+            with self.subTest(client=client):
+                shutil.rmtree(config)
+                result = self.run_install("--target", client)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for name in names:
+                    self.assertFalse((config / "skills" / name).is_symlink())
+
+    def test_claude_only_skill_name_clash_stops_before_install(self):
+        repo = self.root / "clashing repository"
+        shutil.copytree(REPO, repo, ignore=shutil.ignore_patterns(".git"))
+        shutil.copytree(repo / "skills/implementation-handoff", repo / "claude/skills/implementation-handoff")
+        result = self.run_install(repo=repo)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("implementation-handoff", result.stderr)
+        self.assertFalse(self.codex.exists())
+        self.assertFalse(self.claude.exists())
+        self.assertFalse(self.pi.exists())
+        self.assertFalse(self.antigravity.exists())
+
     def test_single_client_does_not_install_the_other(self):
         for client, config, other, filename in [
             ("codex", self.codex, self.claude, "AGENTS.md"),
             ("claude", self.claude, self.codex, "CLAUDE.md"),
             ("pi", self.pi, self.codex, "AGENTS.md"),
+            ("antigravity", self.antigravity, self.codex, "AGENTS.md"),
         ]:
             with self.subTest(client=client):
                 result = self.run_install("--target", client)
@@ -68,7 +105,7 @@ class InstallTests(unittest.TestCase):
                 self.assert_link(config / filename, REPO / "AGENTS.md")
                 self.assert_link(config / "skills/implementation-handoff", REPO / "skills/implementation-handoff")
                 self.assertFalse(other.exists())
-                others = [c for c in (self.codex, self.claude, self.pi) if c != config]
+                others = [c for c in (self.codex, self.claude, self.pi, self.antigravity) if c != config]
                 for other_config in others:
                     self.assertFalse(other_config.exists())
                 shutil.rmtree(config)
@@ -82,7 +119,21 @@ class InstallTests(unittest.TestCase):
         self.assertIn(str(appendix), result.stderr)
         self.assertFalse(self.codex.exists())
         self.assertFalse(self.claude.exists())
+        self.assertFalse(self.antigravity.exists())
         self.assertEqual(appendix.read_text(), "keep existing content")
+
+    def test_antigravity_conflict_blocks_whole_install(self):
+        self.antigravity.mkdir(parents=True)
+        rules = self.antigravity / "AGENTS.md"
+        rules.write_text("keep existing antigravity rules")
+        result = self.run_install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(rules), result.stderr)
+        self.assertFalse(self.codex.exists())
+        self.assertFalse(self.claude.exists())
+        self.assertFalse(self.pi.exists())
+        self.assertFalse((self.antigravity / "skills").exists())
+        self.assertEqual(rules.read_text(), "keep existing antigravity rules")
 
     def test_custom_codex_skills_directory_keeps_claude_separate(self):
         skills = self.root / "agents skills"
@@ -91,6 +142,7 @@ class InstallTests(unittest.TestCase):
         self.assert_link(skills / "deevid-tracking-doc", REPO / "skills/deevid-tracking-doc")
         self.assert_link(self.claude / "skills/deevid-tracking-doc", REPO / "skills/deevid-tracking-doc")
         self.assert_link(self.pi / "skills/deevid-tracking-doc", REPO / "skills/deevid-tracking-doc")
+        self.assert_link(self.antigravity / "skills/deevid-tracking-doc", REPO / "skills/deevid-tracking-doc")
         self.assertFalse((self.codex / "skills").exists())
 
     def test_claude_conflicts_preserve_existing_items_before_any_install(self):
@@ -113,6 +165,7 @@ class InstallTests(unittest.TestCase):
                 self.assertFalse(self.codex.exists())
                 self.assertFalse((self.claude / "CLAUDE.md").exists())
                 self.assertFalse((self.pi / "AGENTS.md").exists())
+                self.assertFalse(self.antigravity.exists())
                 if kind == "file":
                     self.assertEqual(conflict.read_text(), "keep existing content")
                 elif kind == "directory":
@@ -130,6 +183,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.claude / "CLAUDE.md").resolve(), REPO / "AGENTS.md")
         self.assert_link(self.pi / "AGENTS.md", REPO / "AGENTS.md")
+        self.assert_link(self.antigravity / "AGENTS.md", REPO / "AGENTS.md")
 
     def test_invalid_options_do_not_create_directories(self):
         for options in [
@@ -137,6 +191,7 @@ class InstallTests(unittest.TestCase):
             ("--claude-dir", "relative"), ("--claude-dir",),
             ("--codex-dir", "relative"), ("--skills-dir", "relative"),
             ("--pi-dir", "relative"), ("--pi-dir",),
+            ("--antigravity-dir", "relative"), ("--antigravity-dir",),
             ("--unknown",),
         ]:
             with self.subTest(options=options):
@@ -145,6 +200,7 @@ class InstallTests(unittest.TestCase):
                 self.assertFalse(self.codex.exists())
                 self.assertFalse(self.claude.exists())
                 self.assertFalse(self.pi.exists())
+                self.assertFalse(self.antigravity.exists())
 
     def test_missing_skill_entry_stops_before_install(self):
         repo = self.root / "incomplete repository"
@@ -156,6 +212,19 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(self.codex.exists())
         self.assertFalse(self.claude.exists())
         self.assertFalse(self.pi.exists())
+        self.assertFalse(self.antigravity.exists())
+
+    def test_missing_claude_only_skill_entry_stops_before_install(self):
+        repo = self.root / "incomplete claude skills"
+        shutil.copytree(REPO, repo, ignore=shutil.ignore_patterns(".git"))
+        (repo / "claude/skills/cross-review/SKILL.md").unlink()
+        result = self.run_install(repo=repo)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SKILL.md", result.stderr)
+        self.assertFalse(self.codex.exists())
+        self.assertFalse(self.claude.exists())
+        self.assertFalse(self.pi.exists())
+        self.assertFalse(self.antigravity.exists())
 
 
 if __name__ == "__main__":
