@@ -111,7 +111,9 @@ case "$agent" in
     # 无头模式会拒绝未放行的命令，一次拒绝就中止整个任务。这里只放行只读命令；
     # 带 &&、| 等操作符的命令会被 agy 的安全监控拦下，所以提示词要求逐条执行。
     # 规则按命令前缀匹配：command(git diff) 放行 git diff 开头的命令，不写通配符。
-    agy_settings='{"permissions":{"allow":["command(ls)","command(find)","command(cat)","command(head)","command(tail)","command(wc)","command(rg)","command(grep)","command(git diff)","command(git log)","command(git show)","command(git status)","command(git blame)"]}}'
+    # agy 审查时会主动调用自带的 agy-fast_fast MCP，未放行就整轮中止。规则格式是
+    # mcp(<server>/<tool>)，只放行只读的三个工具；apply_edits、run_checks 不放行。
+    agy_settings='{"permissions":{"allow":["command(ls)","command(find)","command(cat)","command(head)","command(tail)","command(wc)","command(rg)","command(grep)","command(git diff)","command(git log)","command(git show)","command(git status)","command(git blame)","mcp(agy-fast_fast/batch_search)","mcp(agy-fast_fast/read_slices)","mcp(agy-fast_fast/quick_outline)"]}}'
     agy_prompt="$prompt
 
 命令约束：可以直接用文件读取和搜索工具时优先用它们；确需 shell 时，每次只运行一条只读命令（ls、find、cat、head、tail、wc、rg、grep、git diff/log/show/status/blame），命令里不使用 &&、||、;、| 或重定向。"
