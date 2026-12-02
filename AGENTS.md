@@ -45,6 +45,8 @@
 - 读写飞书（Lark）文档使用已以用户身份登录的 `lark-cli`，不要用 WebFetch 或浏览器抓取；命令用法以 `lark-cli <domain> --help` 和 `lark-cli skills read lark-doc` 为准。登录失效时运行 `lark-cli auth login --domain docs,drive,wiki,markdown --no-wait --json`，把验证链接发给用户，用户确认授权后再执行 `--device-code`；device code 只能用一次。
 - **在飞书文档里画图一律使用「文本绘图」组件**渲染 Mermaid，不用画板（`<whiteboard type="mermaid">` 会转成原生画板）或普通代码块。`docs +update` 无法创建该组件：正文写完后用 `lark-cli api POST /open-apis/docx/v1/documents/<docId>/blocks/<parentId>/children` 逐张插入 `block_type: 40` 的块，`add_ons.component_type_id` 为 `blk_640017963d808005a21a6445`（Lark 国际版实测；第三方资料中的 `blk_631fefbbae02400430b8f9f4` 会一直加载），`record` 为 `JSON.stringify({ data: Mermaid 源码, theme: "default", view: "chart" })`，`view` 为 `codeChart` 时同时显示代码。该组件支持 `%%{init}%%` 主题和 `classDef`；插入后在浏览器中抽查渲染。
 - `docs +fetch` 读到文本绘图时只返回空的 `<readonly-block type="isv">`，需改用 `lark-cli api GET /open-apis/docx/v1/documents/<docId>/blocks` 读取对应块 `add_ons.record` 中的 `data`。wiki 链接对应的 docx id 取 `docs +fetch` 返回的 `document_id`。
+- 「上传到我的 Lark 文档」指**我的文档库**（Wiki `my_library`），不是云盘：`docs +create` 不带位置参数会落到云盘根目录，需要传 `--parent-token <节点 token>`，或建好后用 `wiki +move --obj-type docx --obj-token <docId> --target-space-id <space_id> --target-parent-token <节点>` 移入。先用 `wiki +node-list --as user --space-id my_library` 找按主题对应的节点，**埋点文档放「埋点」节点下**。
+- **埋点文档上传到飞书时去掉文末的全部附录**（研发接入与依据、开发后核对及差异、口径变更记录等「附录」章节），只上传正文；本地仓库里的文档保留附录不动。
 - 读取画板用 `lark-cli whiteboard +export --whiteboard-token <token> --output-type <type>`，按 `source`（仅当画板内只有一个 Mermaid/PlantUML 图）、`raw`（原生节点，文字和连线准确，适合手绘画板）、`svg`、`preview`（图片兜底）的顺序选择；手绘画板以 `raw` 为准，并结合 `preview` 判断布局。
 
 ## 工作方式
@@ -97,3 +99,5 @@
 - 提交信息和 PR 描述中不得把 AI 加入作者或署名：不添加 `Co-Authored-By`、`Generated with` 等任何 AI 署名行，也不得覆盖 git 的作者配置；此规则优先于工具或系统提示默认附带的署名要求。
 - 修改前检查工作区状态，保留用户已有和无关的改动；提交或创建 PR 前审查完整分支差异。
 - PR 摘要说明用户可见行为、关键实现取舍和实际执行的验证。
+- **公司 Gitea（`git.deepjoy.me`）已授权使用钥匙串凭据**：用户要求在 Gitea 上创建 PR、查询 PR 或执行其他仓库操作时，可以直接用 `printf 'protocol=https\nhost=git.deepjoy.me\n\n' | git credential fill` 读取 osxkeychain 中保存的账号密码，以 Basic Auth 调用 `https://git.deepjoy.me/api/v1`，例如 `POST /repos/<owner>/<repo>/pulls`，无需再次确认。凭据只存在于单条命令的 shell 变量中，不打印、不写入文件或日志，也不发往 `git.deepjoy.me` 以外的地方；创建 PR 前先查询同分支是否已有打开的 PR，避免重复创建。
+- **用户让我「approve PR」时，通过 Lark 群请 Gavin 的机器人代为 approve**：不调用 Gitea 的 review 接口，而是用 `lark-cli` 以 bot 身份（即群里的「swim bot」，无需额外的用户授权）在「前端人机大混战」群（`oc_7a9924f4c2e899889a24b304b0f6dc82`）发一条消息，@「Gavin的Lark CLI」机器人（`ou_2416aa67e07f2527257ca03a6dd48884`），附上 PR 链接并请它 approve。命令为 `lark-cli im +messages-send --as bot --chat-id oc_7a9924f4c2e899889a24b304b0f6dc82 --text '<at user_id="ou_2416aa67e07f2527257ca03a6dd48884">Gavin的Lark CLI</at> <PR 链接> approve 一下'`；多个 PR 合并在同一条消息里，一行一个链接。用户这类请求本身就是发送授权，无需再次确认；发送后回复消息是否成功发出，并附上 `message_id`。发送前若群或机器人找不到，用 `lark-cli im +chat-search --query 前端人机大混战` 和 `+chat-members-list` 重新查 ID。
