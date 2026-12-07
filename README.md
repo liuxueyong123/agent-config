@@ -8,6 +8,7 @@
 - `skills/code-review-and-quality/`：代码质量审查 skill，包含安全与性能检查清单。
 - `skills/code-simplification/`：保持行为不变的代码简化 skill。
 - `skills/deevid-tracking-doc/`：Deevid 埋点文档 skill，包含模板与界面元数据。
+- `skills/humanizer-zh/`：中文文本润色 skill，去除空话、重复和模板化表达，同时保留事实、确定程度和作者声音。来自 [op7418/Humanizer-zh](https://github.com/op7418/Humanizer-zh)，随附上游的 MIT `LICENSE`。`AGENTS.md`「文档语言」一节规定了它的自动触发范围。
 - `skills/implementation-handoff/`：实现交接 skill。
 - `skills/quick-review/`：单模型代码 review skill，是日常说「review 一下代码」时的默认入口。新开 2 个子代理分别按上面两个审查 skill 只读审查改动，主会话逐条复核后只输出问题清单，不修改代码。不依赖 `cross-review`，在有子代理工具的客户端都能运行；其中的 `scripts/collect-diff.sh`、`scripts/split-diff.py` 和 `prompts/review.md` 同时供 `cross-review` 使用。两个 skill 按 diff 行数分档：6000 行以内一批审完，6000 到 12000 行由 `split-diff.py` 按模块自动拆成 2 批，超过 12000 行才停下来询问用户。
 - `claude/skills/cross-review/`：Claude Code 专有的跨模型代码 review skill。由 Claude Code 编排，并行启动 Claude 子代理和 `pi`、`agy` 非交互进程，按上面两个审查 skill 审查改动，交叉复核后输出需要修复的问题清单。依赖 Claude Code 的 Agent 工具，以及同级安装的 `quick-review` 提供的 diff 收集脚本和审查模板。只在显式调用或明确要求跨模型、多模型 review 时触发。
@@ -67,7 +68,7 @@ bash install.sh --skills-dir "$HOME/.agents/skills"
 
 同一客户端内，每个 skill 只选择一个加载入口，避免重复显示。需要自定义配置目录时可传入 `--codex-dir /绝对路径`、`--claude-dir /绝对路径`、`--pi-dir /绝对路径` 或 `--antigravity-dir /绝对路径`。
 
-在 Claude Code 中可使用 `/code-review-and-quality`、`/code-simplification`、`/deevid-tracking-doc`、`/implementation-handoff`、`/quick-review` 和 `/cross-review` 调用，也可根据任务自动选用。`agents/openai.yaml` 是 Codex 的界面元数据，Claude Code、Pi 和 Antigravity 共用的是 `SKILL.md` 及其配套资源，无需复制或转换正文。
+在 Claude Code 中可使用 `/code-review-and-quality`、`/code-simplification`、`/deevid-tracking-doc`、`/humanizer-zh`、`/implementation-handoff`、`/quick-review` 和 `/cross-review` 调用，也可根据任务自动选用。`agents/openai.yaml` 是 Codex 的界面元数据，Claude Code、Pi 和 Antigravity 共用的是 `SKILL.md` 及其配套资源，无需复制或转换正文。
 
 Pi 的规则入口是 agent 目录下的上下文文件 `AGENTS.md`，对所有工作目录生效；skill 从 agent 目录的 `skills/` 递归发现，无需额外改 `settings.json`。在 Pi 中可用 `/skill:名称` 强制加载，或在任务匹配时自动选用。Pi 也支持共享的 `~/.agents/skills/`，本脚本默认只写入 agent 目录内的 `skills/`，避免与其他工具重复；若希望改用共享目录，可在 `settings.json` 的 `skills` 数组里追加路径。
 
