@@ -10,7 +10,7 @@
 - `skills/deevid-tracking-doc/`：Deevid 埋点文档 skill，包含模板与界面元数据。
 - `skills/humanizer-zh/`：中文文本润色 skill，去除空话、重复和模板化表达，同时保留事实、确定程度和作者声音。来自 [op7418/Humanizer-zh](https://github.com/op7418/Humanizer-zh)，随附上游的 MIT `LICENSE`。`AGENTS.md`「文档语言」一节规定了它的自动触发范围。
 - `skills/implementation-handoff/`：实现交接 skill。
-- `skills/quick-review/`：单模型代码 review skill，是日常说「review 一下代码」时的默认入口。新开 2 个子代理分别按上面两个审查 skill 只读审查改动，主会话逐条复核后只输出问题清单，不修改代码。不依赖 `cross-review`，在有子代理工具的客户端都能运行；其中的 `scripts/collect-diff.sh`、`scripts/split-diff.py` 和 `prompts/review.md` 同时供 `cross-review` 使用。两个 skill 按 diff 行数分档：6000 行以内一批审完，6000 到 12000 行由 `split-diff.py` 按模块自动拆成 2 批，超过 12000 行才停下来询问用户。
+- `skills/quick-review/`：单模型代码 review skill，是日常说「review 一下代码」时的默认入口。新开 2 个子代理分别按上面两个审查 skill 只读审查改动，主会话逐条复核后只输出问题清单，不修改代码。不依赖 `cross-review`，在有子代理工具的客户端都能运行；其中的 `scripts/collect-diff.sh`、`scripts/split-diff.py` 和 `prompts/review.md` 同时供 `cross-review` 使用。`quick-review` 和 `cross-review` 都按 diff 行数分档：6000 行以内一批审完，6000 到 12000 行由 `split-diff.py` 按模块自动拆成 2 批，超过 12000 行才停下来询问用户。
 - `claude/skills/cross-review/`：Claude Code 专有的跨模型代码 review skill。由 Claude Code 编排，并行启动 Claude 子代理和 `pi`、`agy` 非交互进程，按上面两个审查 skill 审查改动，交叉复核后输出需要修复的问题清单。依赖 Claude Code 的 Agent 工具，以及同级安装的 `quick-review` 提供的 diff 收集脚本和审查模板。只在显式调用或明确要求跨模型、多模型 review 时触发。
 - `pi/APPEND_SYSTEM.md`：Pi 专有的系统提示追加段，通过 `~/.pi/agent/APPEND_SYSTEM.md` 加载，用于补充过程播报等行为约束。
 - `pi/extensions/`：Pi 专有扩展，逐个链接到 `~/.pi/agent/extensions/`，当前包含 `exit-alias`、`skill-shortcuts`、`task-timer` 和 `tool-preview-lines`。
@@ -20,7 +20,7 @@
 - `tests/test_install.py`：在隔离目录验证安装、重复运行和冲突保护。
 - `tests/test_split_diff.py`：验证 `split-diff.py` 的模块分组、超限下钻、测试跟随源码和批次产物。
 
-`skills/` 下的 skill 在四个客户端共用同一份正文与配套资源，全局规则中的 skill 路径按当前客户端发现的实际位置解析。`claude/skills/` 下的 skill 只链接到 Claude Code，`pi/` 下的内容只服务 Pi，都不链接到其他客户端；未列出的个人 skill、系统 skill 和客户端插件不由此仓库管理。
+`skills/` 下的 skill 在四个客户端共用同一份正文与配套资源，全局规则中的 skill 路径按当前客户端发现的实际位置解析。`claude/skills/` 下的 skill 只链接到 Claude Code，`pi/` 下的内容只服务 Pi；未列出的个人 skill、系统 skill 和客户端插件不由此仓库管理。
 
 ## 在其他电脑安装
 
@@ -31,7 +31,7 @@ cd /你的路径/agent-config
 bash install.sh
 ```
 
-**默认同时安装 Codex、Claude Code、Pi 和 Antigravity**。四边的规则入口都直接链接到仓库中的 `AGENTS.md`，每个 skill 分别链接到各自加载目录。安装脚本根据仓库实际位置生成绝对软链接，不依赖本机用户名。
+**默认同时安装 Codex、Claude Code、Pi 和 Antigravity**。四个客户端的规则入口都直接链接到仓库中的 `AGENTS.md`，每个 skill 分别链接到各客户端的 skill 目录。安装脚本根据仓库实际位置生成绝对软链接，不依赖本机用户名。
 
 | 客户端 | 默认规则入口 | 默认 skill 目录 |
 | --- | --- | --- |
@@ -72,9 +72,9 @@ bash install.sh --skills-dir "$HOME/.agents/skills"
 
 Pi 的规则入口是 agent 目录下的上下文文件 `AGENTS.md`，对所有工作目录生效；skill 从 agent 目录的 `skills/` 递归发现，无需额外改 `settings.json`。在 Pi 中可用 `/skill:名称` 强制加载，或在任务匹配时自动选用。Pi 也支持共享的 `~/.agents/skills/`，本脚本默认只写入 agent 目录内的 `skills/`，避免与其他工具重复；若希望改用共享目录，可在 `settings.json` 的 `skills` 数组里追加路径。
 
-Antigravity 使用 `~/.gemini/config/` 作为全局配置目录：`~/.gemini/config/AGENTS.md` 在 Antigravity App 与 Antigravity CLI（`agy`）中对所有工作目录生效，独立 `AGENTS.md` 不使用 YAML frontmatter 且单文件上限为 24 KB；`~/.gemini/config/skills/` 下的 skill 在 Antigravity App、Antigravity CLI 与 Antigravity IDE 中共用，均支持按任务自动选用或通过 `/skill名称` 手动触发（Antigravity CLI 新增或变更 skill 后可执行 `/skills reload` 或开启新会话刷新）。Antigravity CLI 还会读取 `~/.gemini/antigravity-cli/skills/` 和 `~/.gemini/skills/`，但 Antigravity App 不读取这两个目录，因此脚本统一链接到 `~/.gemini/config/skills/`。若使用独立 Antigravity IDE 或 IDE 插件，官方文档仅列出 `~/.gemini/AGENTS.md`、`~/.gemini/GEMINI.md` 和 `~/.gemini/config/rules/*.md` 作为 IDE 全局规则入口；如需覆盖 IDE，可额外将 `~/.gemini/AGENTS.md` 链接到本仓库 `AGENTS.md`（Antigravity 会按解析后的真实路径对规则去重）。
+Antigravity 使用 `~/.gemini/config/` 作为全局配置目录：`~/.gemini/config/AGENTS.md` 在 Antigravity App 与 Antigravity CLI（`agy`）中对所有工作目录生效，独立 `AGENTS.md` 不使用 YAML frontmatter 且单文件上限为 24 KB。`~/.gemini/config/skills/` 下的 skill 在 Antigravity App、Antigravity CLI 与 Antigravity IDE 中共用，均支持按任务自动选用或通过 `/skill名称` 手动触发（Antigravity CLI 新增或变更 skill 后可执行 `/skills reload` 或开启新会话刷新）。Antigravity CLI 还会读取 `~/.gemini/antigravity-cli/skills/` 和 `~/.gemini/skills/`，但 Antigravity App 不读取这两个目录，因此脚本统一链接到 `~/.gemini/config/skills/`。若使用独立 Antigravity IDE 或 IDE 插件，官方文档仅列出 `~/.gemini/AGENTS.md`、`~/.gemini/GEMINI.md` 和 `~/.gemini/config/rules/*.md` 作为 IDE 全局规则入口；如需覆盖 IDE，可额外将 `~/.gemini/AGENTS.md` 链接到本仓库 `AGENTS.md`（Antigravity 会按解析后的真实路径对规则去重）。
 
-安装可重复运行，已经正确连接的目标会跳过。已有普通文件、目录、指向其他位置的链接或失效链接都会被视为冲突；脚本在创建链接前检查全部目标，遇到冲突会停止，请先检查并将冲突项备份到加载目录之外。运行中的磁盘或权限错误仍可能造成部分安装，排除原因后可以重跑。脚本适用于 macOS 和 Linux 的 Bash 环境，原生 Windows 未验证。
+安装可重复运行，已经正确连接的目标会跳过。已有普通文件、目录、指向其他位置的链接或失效链接都视为冲突。脚本在创建链接前检查全部目标，遇到冲突会停止；请先检查冲突项，并把它们备份到加载目录之外。运行中的磁盘或权限错误仍可能造成部分安装，排除原因后可以重跑。脚本适用于 macOS 和 Linux 的 Bash 环境，原生 Windows 未验证。
 
 ## 日常修改与同步
 
