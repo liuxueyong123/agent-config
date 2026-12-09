@@ -50,6 +50,14 @@
 - **埋点文档上传到飞书时去掉文末的全部附录**（研发接入与依据、开发后核对及差异、口径变更记录等「附录」章节），只上传正文；本地仓库里的文档保留附录不动。
 - 读取画板用 `lark-cli whiteboard +export --whiteboard-token <token> --output-type <type>`，按 `source`（仅当画板内只有一个 Mermaid/PlantUML 图）、`raw`（原生节点，文字和连线准确，适合手绘画板）、`svg`、`preview`（图片兜底）的顺序选择；手绘画板以 `raw` 为准，并结合 `preview` 判断布局。
 
+## Meegle（飞书项目）
+
+- 读 Meegle 链接（`project.larksuite.com/...`）使用已以用户身份登录的 `meegle` CLI，不要用 WebFetch 或浏览器抓取；命令用法以 `meegle <domain> --help` 为准。
+- 先用 `meegle url decode --url <链接>` 解析出 `simple_name`（即 `--project-key`）、`work_item_type` 和 `work_item_id`，再用 `meegle workitem get --project-key <simple_name> --work-item-id <id> --fields _all --auto-paginate` 读全部字段，用 `meegle comment list` 读评论。
+- 附件截图常包含关键信息，用 `meegle attachment +download <file-url> --project-key ... --work-item-id ... --output <路径>` 下载到临时目录后查看，`<file-url>` 取字段里附件的 `url`。
+- 登录失效时运行 `meegle auth login --device-code --phase init --host project.larksuite.com`，把返回的 `verification_uri_complete` 发给用户，同时在后台运行 `--phase poll --client-id <client_id> --device-code-value <device_code> --host project.larksuite.com` 等待授权完成。
+- 评论、更新字段、流转状态等写操作先向用户确认。
+
 ## 工作方式
 
 - 编辑前阅读相关实现、测试和配置，并查找一个可复用的仓库内先例；现有项目惯例优先于通用偏好。
