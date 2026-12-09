@@ -7,6 +7,7 @@
 #
 # claude：只渲染提示词并输出其路径，由编排者交给 Claude Code 子代理执行。
 # pi / agy：运行后把结果写到 <workdir>/out/<lane>.json，stderr 写到同名 .err。
+# 退出码：0 成功；1 失败（打印 FAILED）；3 agy 账号需要验证（打印 NEEDS_VERIFICATION）。
 # 环境变量可临时覆盖默认值：
 #   CROSS_REVIEW_TIMEOUT    单个 lane 的超时秒数（默认 1200）
 #   CROSS_REVIEW_PI_MODEL   pi 的模型（默认 deepseek/deepseek-flash）
@@ -122,6 +123,14 @@ case "$agent" in
 esac
 
 if [[ $status -ne 0 || ! -s "$out_file" ]]; then
+  # 服务端要求验证 Google 账号时，print 模式直接退出，交互模式只在后台记日志，所以
+  # 命令行里看起来一切正常。响应标明 retryable:false，重跑无效，需要用户在浏览器验证。
+  if [[ "$agent" == agy ]] && grep -qE 'VALIDATION_REQUIRED|Verify your account|not eligible for Antigravity' "$err_file" 2>/dev/null; then
+    verify_url="$(grep -oE 'https://accounts\.google\.com/[^[:space:]]+' "$err_file" | head -n 1 || true)"
+    printf 'NEEDS_VERIFICATION %s：agy 账号需要在浏览器中验证，重跑无效，详见 %s\n' "$lane" "$err_file"
+    printf '验证链接：%s\n' "${verify_url:-本次输出没有附链接，请在终端运行 agy 按提示验证}"
+    exit 3
+  fi
   printf 'FAILED %s exit=%s，详见 %s\n' "$lane" "$status" "$err_file"
   tail -n 5 "$err_file" 2>/dev/null || true
   exit 1

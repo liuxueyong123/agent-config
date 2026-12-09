@@ -44,7 +44,7 @@ bash <skill-dir>/scripts/lane.sh claude review code-simplification "$BATCH"
 - 每个审查目录 4 个后台 Bash（`run_in_background: true`），分别运行 `bash <skill-dir>/scripts/lane.sh <pi|agy> review <code-review-and-quality|code-simplification> "$BATCH"`。
 - 每个审查目录 2 个 Agent（`subagent_type: general-purpose`），prompt 为：「读取 `<lane.sh 输出的 PROMPT 路径>`，严格按其中要求执行，最终回复只包含要求的 JSON。」
 
-lane 的结果分别是 `$BATCH/out/review-<agent>-<skill>.json`（pi、agy），以及 Agent 的最终回复（claude）。lane 打印 `FAILED` 或 Agent 没有给出 JSON 时，读对应的 `.err` 判断原因，重跑一次；仍失败的 lane 记为缺失，用其余结果继续。
+lane 的结果分别是 `$BATCH/out/review-<agent>-<skill>.json`（pi、agy），以及 Agent 的最终回复（claude）。lane 打印 `FAILED` 或 Agent 没有给出 JSON 时，读对应的 `.err` 判断原因，重跑一次；仍失败的 lane 记为缺失，用其余结果继续。lane 打印 `NEEDS_VERIFICATION` 时，说明服务端要求验证 agy 账号，重跑也会失败：不重跑，直接记为缺失，并立即把它打印的验证链接发给用户。
 
 完成标准：所有 lane 都已返回结果或被记为缺失。
 
@@ -63,7 +63,7 @@ nit 不送复核，留到终审直接判断。其余每条分配给一个没有�
 - pi、agy：后台 Bash 运行 `bash <skill-dir>/scripts/lane.sh <agent> verify "$WORKDIR"`，结果在 `$WORKDIR/out/verify-<agent>.json`。
 - claude：先运行 `bash <skill-dir>/scripts/lane.sh claude verify "$WORKDIR"` 渲染提示词，再用一个 general-purpose Agent 执行，prompt 写法同第 2 步。
 
-复核 lane 失败时，把它负责的问题改交给一个新的 claude 复核 Agent。
+复核 lane 失败时，把它负责的问题改交给一个新的 claude 复核 Agent。审查阶段 agy 已经打印过 `NEEDS_VERIFICATION` 时，分配时把 agy 当作不可用。
 
 完成标准：每条送审问题都有 verdict。
 
