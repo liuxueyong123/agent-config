@@ -84,7 +84,7 @@ def pack_two(units: list[list[str]], sizes: dict[str, int]) -> list[set[str]]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("workdir", type=Path)
-    parser.add_argument("--limit", type=int, default=6000)
+    parser.add_argument("--limit", type=int, default=8000)
     args = parser.parse_args()
     workdir: Path = args.workdir.resolve()
 

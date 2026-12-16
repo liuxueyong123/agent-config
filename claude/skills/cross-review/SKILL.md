@@ -24,9 +24,9 @@ bash <quick-review-dir>/scripts/collect-diff.sh "$WORKDIR" [范围...] [-- 路�
 
 然后按 diff 行数决定批次，向用户报告文件数、行数和批次后直接继续：
 
-- **6000 行以内**：一批，审查目录 `$BATCH` 就是 `$WORKDIR`。
-- **6000 到 12000 行**：运行 `python3 -I <quick-review-dir>/scripts/split-diff.py "$WORKDIR"`，按模块拆成 2 批，`$WORKDIR/batch-1`、`$WORKDIR/batch-2` 各是一个审查目录。脚本以退出码 4 结束时说明改动拆不开，按一批处理。
-- **超过 12000 行**：停下来问用户。给出具体的缩小方案，例如把 spec 移入 `context.md`、排除翻译和生成文件、按模块指定路径重新收集。
+- **8000 行以内**：一批，审查目录 `$BATCH` 就是 `$WORKDIR`。
+- **8000 到 16000 行**：运行 `python3 -I <quick-review-dir>/scripts/split-diff.py "$WORKDIR"`，按模块拆成 2 批，`$WORKDIR/batch-1`、`$WORKDIR/batch-2` 各是一个审查目录。脚本以退出码 4 结束时说明改动拆不开，按一批处理。
+- **超过 16000 行**：停下来问用户。给出具体的缩小方案，例如把 spec 移入 `context.md`、排除翻译和生成文件、按模块指定路径重新收集。
 
 最后对每个审查目录渲染两份 Claude 审查提示词：
 

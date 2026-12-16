@@ -75,7 +75,7 @@ class SplitDiffTests(unittest.TestCase):
             ("apps/frontend/timeline/b.ts", 4000),
             ("apps/server/c.ts", 500),
         ])
-        result = self.run_split("--limit", "6000")
+        result = self.run_split("--limit", "8000")
         self.assertEqual(result.returncode, 0, result.stderr)
         first, second = set(self.batch_files(1)), set(self.batch_files(2))
         canvas = {"apps/frontend/canvas/a.ts", "apps/frontend/canvas/__tests__/a.test.ts"}
@@ -85,7 +85,7 @@ class SplitDiffTests(unittest.TestCase):
         )
 
     def test_oversized_directory_falls_back_to_files(self):
-        self.write_diff([("apps/frontend/src/a.ts", 7000), ("apps/frontend/src/b.ts", 1000)])
+        self.write_diff([("apps/frontend/src/a.ts", 9000), ("apps/frontend/src/b.ts", 1000)])
         result = self.run_split()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sorted([self.batch_files(1), self.batch_files(2)]), [
