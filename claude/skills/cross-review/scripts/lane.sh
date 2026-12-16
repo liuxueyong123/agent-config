@@ -9,7 +9,7 @@
 # pi / agy：运行后把结果写到 <workdir>/out/<lane>.json，stderr 写到同名 .err。
 # 退出码：0 成功；1 失败（打印 FAILED）；3 agy 账号需要验证（打印 NEEDS_VERIFICATION）。
 # 环境变量可临时覆盖默认值：
-#   CROSS_REVIEW_TIMEOUT    单个 lane 的超时秒数（默认 1200）
+#   CROSS_REVIEW_TIMEOUT    单个 lane 的超时秒数（默认 1500）
 #   CROSS_REVIEW_PI_MODEL   pi 的模型（默认 deepseek/deepseek-flash）
 #   CROSS_REVIEW_PI_THINKING pi 的 thinking 档位（默认 high）
 #   CROSS_REVIEW_AGY_MODEL  agy 的模型 ID，档位包含在 ID 中（默认 gemini-4-neon-medium；
@@ -65,7 +65,7 @@ if [[ "$task" == review ]]; then
     exit 2
   fi
 fi
-timeout_seconds="${CROSS_REVIEW_TIMEOUT:-1200}"
+timeout_seconds="${CROSS_REVIEW_TIMEOUT:-1500}"
 pi_model="${CROSS_REVIEW_PI_MODEL:-deepseek/deepseek-flash}"
 pi_thinking="${CROSS_REVIEW_PI_THINKING:-high}"
 agy_model="${CROSS_REVIEW_AGY_MODEL:-gemini-4-neon-medium}"
