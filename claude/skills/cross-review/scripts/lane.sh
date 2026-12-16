@@ -11,7 +11,7 @@
 # 环境变量可临时覆盖默认值：
 #   CROSS_REVIEW_TIMEOUT    单个 lane 的超时秒数（默认 1200）
 #   CROSS_REVIEW_PI_MODEL   pi 的模型（默认 deepseek/deepseek-flash）
-#   CROSS_REVIEW_PI_THINKING pi 的 thinking 档位（默认 max）
+#   CROSS_REVIEW_PI_THINKING pi 的 thinking 档位（默认 high）
 #   CROSS_REVIEW_AGY_MODEL  agy 的模型 ID，档位包含在 ID 中（默认 gemini-4-neon-medium；
 #                           high 档在 4000 行级的 diff 上会超过 20 分钟）
 # 模型显式固定，review 强度不随各客户端的全局默认模型变化。
@@ -67,7 +67,7 @@ if [[ "$task" == review ]]; then
 fi
 timeout_seconds="${CROSS_REVIEW_TIMEOUT:-1200}"
 pi_model="${CROSS_REVIEW_PI_MODEL:-deepseek/deepseek-flash}"
-pi_thinking="${CROSS_REVIEW_PI_THINKING:-max}"
+pi_thinking="${CROSS_REVIEW_PI_THINKING:-high}"
 agy_model="${CROSS_REVIEW_AGY_MODEL:-gemini-4-neon-medium}"
 mkdir -p "$workdir/prompts" "$workdir/out"
 
