@@ -1,0 +1,22 @@
+{
+  "deevid-frontend-v2": {
+    "defaultBranch": "main",
+    "deployJob": "build_dev_image",
+    "settleSeconds": 120,
+    "devUrls": {
+      "site": "https://deevid-dev.deepjoy.me",
+      "agentServer": "https://agents-dev.deepjoy.me"
+    },
+    "pipelines": [
+      { "file": ".gitea/workflows/build-agent-server-image-dev.yml", "requiresDeploy": true },
+      { "file": ".gitea/workflows/build-and-deploy-frontend-dev.yml", "requiresDeploy": false }
+    ]
+  },
+  "apollo-backend": {
+    "defaultBranch": "main",
+    "deployJob": "build_dev_image",
+    "settleSeconds": 120,
+    "devUrls": { "api": "https://deevid-api-dev.deepjoy.me" },
+    "pipelines": [{ "file": ".gitea/workflows/build-dev-image.yml", "requiresDeploy": true }]
+  }
+}

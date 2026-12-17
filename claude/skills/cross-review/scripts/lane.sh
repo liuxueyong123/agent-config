@@ -4,6 +4,10 @@
 # 用法：
 #   lane.sh <claude|pi|agy> review <skill> <workdir>
 #   lane.sh <claude|pi|agy> verify <workdir>
+#   lane.sh <claude|pi|agy> run <lane 名> <模板的绝对路径> <workdir>
+#
+# run 给别的 skill（如 spec-review）用：渲染指定的模板，第一行不加载任何 skill，
+# 结果写到 <workdir>/out/<lane 名>.json；pi、agy 的调用方式与另外两个子命令相同。
 #
 # claude：只渲染提示词并输出其路径，由编排者交给 Claude Code 子代理执行。
 # pi / agy：运行后把结果写到 <workdir>/out/<lane>.json，stderr 写到同名 .err。
@@ -18,7 +22,7 @@
 set -eo pipefail
 
 usage() {
-  printf '用法：lane.sh <claude|pi|agy> review <skill> <workdir>\n      lane.sh <claude|pi|agy> verify <workdir>\n' >&2
+  printf '用法：lane.sh <claude|pi|agy> review <skill> <workdir>\n      lane.sh <claude|pi|agy> verify <workdir>\n      lane.sh <claude|pi|agy> run <lane 名> <模板的绝对路径> <workdir>\n' >&2
   exit 2
 }
 
@@ -38,6 +42,15 @@ case "$task" in
     workdir="$3"
     lane="verify-$agent"
     ;;
+  run)
+    [[ $# -eq 5 ]] || usage
+    skill=""
+    lane="$3"
+    run_template="$4"
+    workdir="$5"
+    [[ "$lane" =~ ^[A-Za-z0-9._-]+$ ]] || { printf 'lane 名只能用字母、数字、点、下划线和连字符：%s\n' "$lane" >&2; exit 2; }
+    [[ -f "$run_template" ]] || { printf '找不到模板：%s\n' "$run_template" >&2; exit 2; }
+    ;;
   *) usage ;;
 esac
 case "$agent" in
@@ -52,7 +65,10 @@ repo="$(cat "$workdir/repo.txt")"
 # 审查模板由共享的 quick-review 提供，复核模板是本 skill 自己的。安装后两个 skill
 # 是同级链接；直接从仓库调用时，quick-review 在仓库的 skills/ 下。
 template="$skill_dir/prompts/$task.md"
-if [[ "$task" == review ]]; then
+if [[ "$task" == run ]]; then
+  # run 用调用方给的模板；下面渲染时还没有 cd，相对路径也读得到。
+  template="$run_template"
+elif [[ "$task" == review ]]; then
   template=""
   for quick_review_dir in "$(dirname "$skill_dir")/quick-review" "$(cd "$skill_dir" && pwd -P)/../../../skills/quick-review"; do
     if [[ -f "$quick_review_dir/prompts/review.md" ]]; then
@@ -75,7 +91,7 @@ prompt_file="$workdir/prompts/$lane.md"
 out_file="$workdir/out/$lane.json"
 err_file="$workdir/out/$lane.err"
 
-# 第一行按各客户端的方式加载 skill；复核 lane 不加载 skill。
+# 第一行按各客户端的方式加载 skill；复核 lane 和 run 不加载 skill。
 if [[ "$task" == review ]]; then
   case "$agent" in
     claude) printf '先用 Skill 工具加载 `%s` skill，再执行下文任务。\n\n' "$skill" >"$prompt_file" ;;
