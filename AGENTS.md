@@ -49,6 +49,7 @@
 - 「上传到我的 Lark 文档」指**我的文档库**（Wiki `my_library`），不是云盘：`docs +create` 不带位置参数会落到云盘根目录，需要传 `--parent-token <节点 token>`，或建好后用 `wiki +move --obj-type docx --obj-token <docId> --target-space-id <space_id> --target-parent-token <节点>` 移入。先用 `wiki +node-list --as user --space-id my_library` 找按主题对应的节点，**埋点文档放「埋点」节点下**。
 - **埋点文档上传到飞书时去掉文末的全部附录**（研发接入与依据、开发后核对及差异、口径变更记录等「附录」章节），只上传正文；本地仓库里的文档保留附录不动。
 - 读取画板用 `lark-cli whiteboard +export --whiteboard-token <token> --output-type <type>`，按 `source`（仅当画板内只有一个 Mermaid/PlantUML 图）、`raw`（原生节点，文字和连线准确，适合手绘画板）、`svg`、`preview`（图片兜底）的顺序选择；手绘画板以 `raw` 为准，并结合 `preview` 判断布局。
+- 多维表格（`/base/<token>?table=…&view=…` 链接）不能用 `docs +fetch`：用 `lark-cli base +record-list --as user --base-token <token> --table-id <table> --view-id <view>` 读记录（带 view 只读该视图筛选后的记录和可见列），`+table-get` 看字段结构，附件列（如截图）用 `+record-download-attachment --record-id <id> --output <目录>` 下载后查看。
 
 ## Meegle（飞书项目）
 
