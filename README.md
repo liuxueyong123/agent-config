@@ -12,6 +12,7 @@
 - `skills/implementation-handoff/`：实现交接 skill。
 - `skills/quick-review/`：单模型代码 review skill，是日常说「review 一下代码」时的默认入口。新开 2 个子代理分别按上面两个审查 skill 只读审查改动，主会话逐条复核后只输出问题清单，不修改代码。不依赖 `cross-review`，在有子代理工具的客户端都能运行；其中的 `scripts/collect-diff.sh`、`scripts/split-diff.py` 和 `prompts/review.md` 同时供 `cross-review` 使用。`quick-review` 和 `cross-review` 都按 diff 行数分档：8000 行以内一批审完，8000 到 16000 行由 `split-diff.py` 按模块自动拆成 2 批，超过 16000 行才停下来询问用户。
 - `skills/dev-flow-stage/`：开发流程里外部会话的阶段做法，由个人助理派活时点名使用。`stages/` 下每个阶段一份（讨论、写 spec、编码、部署、e2e、修复、交接、处理主人的决定）；`scripts/flow.py` 建流程目录、数 review 轮次，`scripts/deploy.py` 按流水线的 `on.push.paths` 判断要不要部署、查 Gitea 的提交状态等部署完成；`projects.json` 记着每个仓库的测试环境流水线、部署 job 和 dev 地址。设计见 personal-agent 的 `docs/phases/09k-开发流程.md`。
+- `skills/meegle-create/`：在飞书项目的 deevid 空间建缺陷单、需求单：字段默认值（取自以往的单子）、`field_value` 的字符串格式、先 `--dry-run` 给用户确认再建。个人助理在 personal-agent 的 `agents/assistant/skills/meegle-create/` 有一份照运行时改写的副本，改的时候两边一起改。
 - `claude/skills/spec-review/`：Claude Code 专有的 spec 审查 skill。从“完整和一致”“能不能照着实现”两个视角审一份 spec，复核阻塞项后输出清单；默认单模型，跨模型档加 pi、agy（agy 用 high 档、pi 用最高思考强度）。通过 `cross-review` 的 `lane.sh run` 调用 pi、agy。
 - `claude/skills/review-recheck/`：Claude Code 专有的复核轮 skill，spec 和代码通用：只判断上一轮阻塞项解决没有，只在这一轮的修改里找新问题，输出这一轮的阻塞数。
 - `claude/skills/cross-review/`：Claude Code 专有的跨模型代码 review skill。由 Claude Code 编排，并行启动 Claude 子代理和 `pi`、`agy` 非交互进程，按上面两个审查 skill 审查改动，交叉复核后输出需要修复的问题清单。依赖 Claude Code 的 Agent 工具，以及同级安装的 `quick-review` 提供的 diff 收集脚本和审查模板。只在显式调用或明确要求跨模型、多模型 review 时触发。
@@ -72,7 +73,7 @@ bash install.sh --skills-dir "$HOME/.agents/skills"
 
 同一客户端内，每个 skill 只选择一个加载入口，避免重复显示。需要自定义配置目录时可传入 `--codex-dir /绝对路径`、`--claude-dir /绝对路径`、`--pi-dir /绝对路径` 或 `--antigravity-dir /绝对路径`。
 
-在 Claude Code 中可使用 `/code-review-and-quality`、`/code-simplification`、`/deevid-tracking-doc`、`/humanizer-zh`、`/implementation-handoff`、`/quick-review`、`/cross-review`、`/spec-review`、`/review-recheck` 和 `/dev-flow-stage` 调用，也可根据任务自动选用。`agents/openai.yaml` 是 Codex 的界面元数据，Claude Code、Pi 和 Antigravity 共用的是 `SKILL.md` 及其配套资源，无需复制或转换正文。
+在 Claude Code 中可使用 `/code-review-and-quality`、`/code-simplification`、`/deevid-tracking-doc`、`/humanizer-zh`、`/implementation-handoff`、`/quick-review`、`/cross-review`、`/spec-review`、`/review-recheck`、`/dev-flow-stage` 和 `/meegle-create` 调用，也可根据任务自动选用。`agents/openai.yaml` 是 Codex 的界面元数据，Claude Code、Pi 和 Antigravity 共用的是 `SKILL.md` 及其配套资源，无需复制或转换正文。
 
 Pi 的规则入口是 agent 目录下的上下文文件 `AGENTS.md`，对所有工作目录生效；skill 从 agent 目录的 `skills/` 递归发现，无需额外改 `settings.json`。在 Pi 中可用 `/skill:名称` 强制加载，或在任务匹配时自动选用。Pi 也支持共享的 `~/.agents/skills/`，本脚本默认只写入 agent 目录内的 `skills/`，避免与其他工具重复；若希望改用共享目录，可在 `settings.json` 的 `skills` 数组里追加路径。
 

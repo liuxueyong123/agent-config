@@ -58,6 +58,7 @@
 - 附件截图常包含关键信息，用 `meegle attachment +download <file-url> --project-key ... --work-item-id ... --output <路径>` 下载到临时目录后查看，`<file-url>` 取字段里附件的 `url`。
 - 登录失效时运行 `meegle auth login --device-code --phase init --host project.larksuite.com`，把返回的 `verification_uri_complete` 发给用户，同时在后台运行 `--phase poll --client-id <client_id> --device-code-value <device_code> --host project.larksuite.com` 等待授权完成。
 - 评论、更新字段、流转状态等写操作先向用户确认。
+- 建缺陷单、需求单按 `meegle-create` skill 做。
 
 ## 工作方式
 
