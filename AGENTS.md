@@ -50,6 +50,7 @@
 - **埋点文档上传到飞书时去掉文末的全部附录**（研发接入与依据、开发后核对及差异、口径变更记录等「附录」章节），只上传正文；本地仓库里的文档保留附录不动。
 - 读取画板用 `lark-cli whiteboard +export --whiteboard-token <token> --output-type <type>`，按 `source`（仅当画板内只有一个 Mermaid/PlantUML 图）、`raw`（原生节点，文字和连线准确，适合手绘画板）、`svg`、`preview`（图片兜底）的顺序选择；手绘画板以 `raw` 为准，并结合 `preview` 判断布局。
 - 多维表格（`/base/<token>?table=…&view=…` 链接）不能用 `docs +fetch`：用 `lark-cli base +record-list --as user --base-token <token> --table-id <table> --view-id <view>` 读记录（带 view 只读该视图筛选后的记录和可见列），`+table-get` 看字段结构，附件列（如截图）用 `+record-download-attachment --record-id <id> --output <目录>` 下载后查看。
+- 电子表格（`/sheets/` 或知识库里的表格）用 `lark-cli sheets +workbook-info --as user --url <链接>` 看工作表，`+cells-get --url <链接> --sheet-name <名> --range A1:Z200` 读。上传的文件（`/file/`）用 `lark-cli drive +download --as user --url <链接> --output <临时目录>/<文件名>` 下载；Word、Excel、PPT 等读不了的格式用 `~/.local/bin/markitdown <文件>` 转成 Markdown 再看。
 
 ## Meegle（飞书项目）
 
