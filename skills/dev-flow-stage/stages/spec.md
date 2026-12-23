@@ -22,6 +22,7 @@
    - 第 n 轮：用 Skill 加载 `review-recheck`，审 spec：上一轮清单是 `spec-review/round-<n-1>.md`，改动是 `spec-r<n-1>.md` 到现在的 spec。清单写进 `spec-review/round-<n>.md`。
 6. 修阻塞项时守下一节的规则。
 7. 循环 `PASS` 后，提交 spec（只在本地），记录里追加“spec 通过，审了 <n> 轮”。
+8. 需求出处里有 Lark 上的产品文档时，照 `stages/product-doc.md` 把和定稿不一致的、待确认的地方评论在文档的对应位置。退回重写的 spec 再次通过时也做，只处理这次变了的。
 
 ## 修阻塞项之前先对照决定清单
 
@@ -31,7 +32,7 @@
 
 | 流程结果 | 结语状态 | 什么时候 |
 | --- | --- | --- |
-| `spec 通过` | 完成 | 循环 `PASS`，spec 已提交 |
+| `spec 通过` | 完成 | 循环 `PASS`，spec 已提交，产品文档的评论已发或者写明了没发的原因 |
 | `spec 停下：轮次用完` | 待回答 | `STOP rounds` |
 | `spec 停下：阻塞数没减少` | 待回答 | `STOP not-decreasing` |
 | `spec 停下：和决定清单冲突` | 待回答 | 见上一节 |

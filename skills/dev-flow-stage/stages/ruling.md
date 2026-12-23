@@ -7,7 +7,7 @@
 ## 写 spec 停下
 
 - **review 轮次停下（`STOP`），主人逐条裁定**：照主人说的逐条改或不改 spec，运行 `flow.py round <流程目录> spec --resolved`，然后从 `stages/spec.md` 第 7 步接着做。
-- **和决定清单冲突**：主人改了决定就先更新 `decisions.md`；照主人的意思处理那个阻塞项，回到 `stages/spec.md` 第 5 步的 review 循环：这一轮还没做完的接着修完，做下一轮复核，循环 `PASS` 后才做第 7 步。
+- **和决定清单冲突**：主人改了决定就先更新 `decisions.md`；照主人的意思处理那个阻塞项，回到 `stages/spec.md` 第 5 步的 review 循环：这一轮还没做完的接着修完，做下一轮复核，循环 `PASS` 后才做第 7、8 步。
 - **打回**：见下面“退回写 spec”。
 
 ## 编码停下
