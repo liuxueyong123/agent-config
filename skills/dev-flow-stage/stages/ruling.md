@@ -10,14 +10,22 @@
 - **和决定清单冲突**：主人改了决定就先更新 `decisions.md`；照主人的意思处理那个阻塞项，回到 `stages/spec.md` 第 5 步的 review 循环：这一轮还没做完的接着修完，做下一轮复核，循环 `PASS` 后才做第 7、8 步。
 - **打回**：见下面“退回写 spec”。
 
-## 编码停下
+## 设计稿核对停下
 
-- **逐条裁定**：照主人说的改或不改，提交，运行 `flow.py round <流程目录> code:<仓库名> --resolved`，从 `stages/build.md` 第 7 步接着做。
+- **待确认的有了答案**：照主人的回答改，和设计稿、spec 不一样的先记进 `decisions.md`，再从 `stages/design.md` 第 6 步接着做，清单里那几条的结果跟着改。主人只答了一部分时，答了的先做，剩下的再问。
+- **设计稿读不了，主人给了权限或新链接**：从 `stages/design.md` 第 1 步重新做。
+- **主人说不核对了**：自己那一行的阶段改成 `review`，流程结果写 `design 通过`，回复里写明主人决定不核对。
+
+## code review 停下
+
+以前叫“编码停下”，流程结果写的是 `build 停下：…`，处理办法一样。
+
+- **逐条裁定**：照主人说的改或不改，提交，运行 `flow.py round <流程目录> code:<仓库名> --resolved`，从 `stages/review.md` 第 4 步接着做。
 - **打回，保留 spec**（主人的话里明确说了“打回”才做）：
   1. 定丢到哪：主仓库是 spec 的那个提交；辅仓库没有 spec 提交，是功能分支和 `origin/<默认分支>` 的 merge-base。下面叫 `<起点>`。
   2. 把 `<起点>` 之后的提交号记进 `flow.md` 的记录（“打回丢弃：<提交号列表>”）。
   3. 功能分支没推到远端（`git ls-remote --heads origin <功能分支>` 没有输出）：`git reset --hard <起点>`。推过了：不强推，用一个提交撤掉这些改动：`git revert --no-commit <起点>..HEAD`，然后 `git commit -m "revert: 打回重做"`（提交信息照仓库的规矩写）。
-  4. 从 `stages/build.md` 第 3 步重新做。
+  4. 自己那一行的阶段改回 `build`，从 `stages/build.md` 第 3 步重新做；设计稿核对和 code review 也重新来，助理会照流程结果接着派。
 - **退回到写 spec**：主人认为问题出在 spec 时，见下面“退回写 spec”。
 
 ## 部署停下
@@ -34,8 +42,8 @@
 
 ## 退回写 spec
 
-写 spec 阶段打回、编码阶段退回写 spec、e2e 停下后改 spec，都这样做（由主仓库的编码会话做）：
+写 spec 阶段打回、编码到 code review 之间退回写 spec、e2e 停下后改 spec，都这样做（由主仓库的编码会话做）：
 
-1. 流程级的阶段改回 `discuss`，运行 `flow.py round <流程目录> spec --reset`。编码和 e2e 的轮次在重新编码、重新 e2e 时会各自清零，这里不用管。
+1. 流程级的阶段改回 `discuss`，运行 `flow.py round <流程目录> spec --reset`。code review 和 e2e 的轮次在重新做时会各自清零，这里不用管。
 2. 照 `stages/discuss.md` 的“提问”只重谈要改的那些决定，问题写进新的一轮 `discuss/round-<N>.md`。之后和第一次讨论一样：决定清单更新后主人重新确认，助理再发“写 spec”，接着改已有的 spec，从第 1 轮跨模型重审。
 3. 已经写好的实现提交保留，重新编码时在它们的基础上照新的 spec 改；主人要丢掉时，照上面“打回，保留 spec”的第 1 到 3 步做。

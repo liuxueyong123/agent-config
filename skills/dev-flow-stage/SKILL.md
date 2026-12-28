@@ -1,6 +1,6 @@
 ---
 name: dev-flow-stage
-description: 开发流程里一个阶段怎么做：派活消息写着“按 dev-flow-stage skill 做「某阶段」”时读，讨论、写 spec、编码、部署、e2e、e2e 退回修复、交接、处理主人的决定各有一份做法。
+description: 开发流程里一个阶段怎么做：派活消息写着“按 dev-flow-stage skill 做「某阶段」”时读，讨论、写 spec、编码、设计稿核对、code review、部署、e2e、e2e 退回修复、交接、处理主人的决定各有一份做法。
 ---
 
 # 开发流程的一个阶段
@@ -16,6 +16,8 @@ description: 开发流程里一个阶段怎么做：派活消息写着“按 dev
 | 讨论（含“继续讨论”） | `stages/discuss.md` |
 | 写 spec | `stages/spec.md` |
 | 编码 | `stages/build.md` |
+| 设计稿核对 | `stages/design.md` |
+| code review | `stages/review.md` |
 | 部署 | `stages/deploy.md` |
 | e2e | `stages/e2e.md` |
 | e2e 退回修复 | `stages/fix.md` |
@@ -29,7 +31,7 @@ description: 开发流程里一个阶段怎么做：派活消息写着“按 dev
 **状态文件**是 `<流程目录>/flow.md`，它是流程走到哪一步的唯一依据：
 
 - 动手前先读它。阶段文件开头写了“前提”，收到阶段消息、从头开始这个阶段时，`flow.md` 对不上前提就不做：回复里写明哪里对不上，流程结果写 `<阶段> 停下：状态对不上`，结语状态写“未完成”。按 `stages/ruling.md` 从某个阶段的中间接着做时，不再检查那个阶段的前提。
-- 流程级的“阶段”取值：`discuss`、`spec`、`build`、`e2e`、`done`。仓库表里每一行的“阶段”取值：`build`、`deploy`、`ready`（等 e2e）、`fix`、`done`。
+- 流程级的“阶段”取值：`discuss`、`spec`、`build`（从编码到部署都是它）、`e2e`、`done`。仓库表里每一行的“阶段”取值：`build`、`design`（设计稿核对）、`review`（code review）、`deploy`、`ready`（等 e2e）、`fix`、`done`。
 - 只改自己那一行和流程级的字段，“记录”一节只往后追加，一行一件事，开头写“月-日 时:分”。写之前重新读一遍文件，另一个仓库的会话可能刚写过。
 - 停下来等主人时，把原因写进“停在”；继续往下做时改回 `—`。
 - 更新 `flow.md` 是这个阶段的最后一个动作，写完才写回复。
@@ -71,7 +73,7 @@ python3 -I <skill-dir>/scripts/deploy.py ...
 
 ## review 循环
 
-写 spec 和编码两个阶段都要过 review 循环，规则相同：
+写 spec 和 code review 两个阶段都要过 review 循环，规则相同：
 
 1. 第 1 轮用阶段文件指定的 skill 全审，拿到清单（阻塞项、建议项、待确认、未采纳），写进阶段文件指定的位置。
 2. 运行 `python3 -I <skill-dir>/scripts/flow.py round <流程目录> <循环名> <阻塞数>`。阻塞数是这一轮清单里阻塞项的条数。循环名是 `spec` 或 `code:<仓库名>`。
