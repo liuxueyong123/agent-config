@@ -15,6 +15,8 @@ wait：等推到测试分支的这个提交上，每条给出的流水线里部�
   退出码：0 部署完成；75 还在等，再调用一次；1 有部署 job 失败；
           4 等不下去了（30 分钟没有任何进展，或者推上去 5 分钟后流水线还没出现）；2 出错。
   “进展”是提交推上去，或者部署 job 的状态变化；在 Gitea 上重跑流水线也算。
+  测试分支上有更新的推送时，旧的流水线会被取消。这不算失败：打印一行
+  SUPERSEDED <流水线文件> <原来的提交> -> <新的提交>，改等测试分支上包含这次提交的那个较新的提交。
 
 凭据用 git credential fill 取，只留在本进程里，不打印、不落盘。
 测试用的环境变量：DEV_FLOW_PROJECTS（换 projects.json）、DEV_FLOW_GITEA_API（换接口地址）、
@@ -43,6 +45,7 @@ EXIT_GIVE_UP = 4
 EXIT_KEEP_WAITING = 75
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+TEST_BRANCH = "dev"
 
 
 class DeployError(Exception):
@@ -272,17 +275,30 @@ def parse_time(raw):
         return None
 
 
-def summarize(statuses, contexts):
-    """contexts 是 {流水线文件: 上下文前缀}，返回每条的 (状态, 更新时间, 链接)。"""
-    found = {}
-    for label, prefix in contexts.items():
-        match = next((s for s in statuses if (s.get("context") or "").startswith(prefix)), None)
-        if match is None:
-            found[label] = ("missing", None, "")
-        else:
-            state = (match.get("status") or match.get("state") or "").lower()
-            found[label] = (state, parse_time(match.get("updated_at")), match.get("target_url") or "")
-    return found
+def summarize(statuses, prefix):
+    """部署 job 在一个提交上的 (状态, 更新时间, 链接)。prefix 是它的上下文前缀。"""
+    match = next((s for s in statuses if (s.get("context") or "").startswith(prefix)), None)
+    if match is None:
+        return "missing", None, ""
+    state = (match.get("status") or match.get("state") or "").lower()
+    # Gitea 把取消也记成 failure，只有说明里写着 Has been cancelled。
+    if state == "failure" and "cancel" in (match.get("description") or "").lower():
+        state = "cancelled"
+    return state, parse_time(match.get("updated_at")), match.get("target_url") or ""
+
+
+def find_successor(repo, sha, prefix, fetch):
+    """测试分支上包含 sha、又跑了这条流水线的最新提交；没有时返回 None。最多往回看 30 个。"""
+    try:
+        git(repo, "fetch", "-q", "origin", f"+refs/heads/{TEST_BRANCH}:refs/remotes/origin/{TEST_BRANCH}")
+    except DeployError:
+        return None  # 多半是网络一时不通，下一轮再找。
+    newer = git(repo, "rev-list", "--ancestry-path", "--max-count=30", f"{sha}..origin/{TEST_BRANCH}")
+    for candidate in newer.split():
+        statuses = fetch(candidate)
+        if statuses and summarize(statuses, prefix)[0] != "missing":
+            return candidate
+    return None
 
 
 def cmd_wait(args):
@@ -313,13 +329,32 @@ def cmd_wait(args):
     last_line = None
     last_progress = pushed_at
 
+    def fetch(commit):
+        return fetch_statuses(api, owner, name, commit, auth)
+
+    # 每条流水线在等哪个提交。被后面的推送取消后换成较新的那个。
+    targets = {label: sha for label in contexts}
     while True:
-        statuses = fetch_statuses(api, owner, name, sha, auth)
+        by_commit = {commit: fetch(commit) for commit in set(targets.values())}
         moment = time.time()
-        if statuses is None:
+        if None in by_commit.values():
             line = "WAITING Gitea 暂时没有响应"
         else:
-            found = summarize(statuses, contexts)
+            found = {k: summarize(by_commit[targets[k]], prefix) for k, prefix in contexts.items()}
+            moved = False
+            for label, (state, cancelled_at, link) in found.items():
+                if state != "cancelled":
+                    continue
+                successor = find_successor(repo, targets[label], contexts[label], fetch)
+                if successor:
+                    print(f"SUPERSEDED {label} {targets[label][:12]} -> {successor[:12]}", flush=True)
+                    targets[label] = successor
+                    moved = True
+                elif moment - (cancelled_at or moment) <= start_limit:
+                    # 新的流水线可能还没排上。
+                    found[label] = ("pending", cancelled_at, link)
+            if moved:
+                continue
             failed = {k: v for k, v in found.items() if v[0] not in ("missing", "pending", "running", "success")}
             if failed:
                 for label, (state, _, link) in failed.items():

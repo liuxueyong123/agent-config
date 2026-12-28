@@ -222,7 +222,7 @@ class NeedsDeployTests(DeployTestBase):
 
 
 class FakeGitea:
-    """按请求次数依次返回预设的提交状态；最后一个响应会一直重复。"""
+    """按请求次数依次返回预设的提交状态；最后一个响应会一直重复。给的是字典时按提交返回，没列出的提交没有状态。"""
 
     def __init__(self, responses):
         self.responses = responses
@@ -232,8 +232,11 @@ class FakeGitea:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 fake.paths.append(self.path)
-                index = min(len(fake.paths), len(fake.responses)) - 1
-                body = json.dumps({"statuses": fake.responses[index]}).encode()
+                if isinstance(fake.responses, dict):
+                    statuses = fake.responses.get(self.path.split("/commits/")[1].split("/")[0], [])
+                else:
+                    statuses = fake.responses[min(len(fake.paths), len(fake.responses)) - 1]
+                body = json.dumps({"statuses": statuses}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -265,8 +268,8 @@ FRONTEND_CHECK = "build-dev-image / type_check (push)"
 
 
 class WaitDeployTests(DeployTestBase):
-    def wait(self, responses, **overrides):
-        sha = self.commit("apps/agent-server/a.ts")
+    def wait(self, responses, sha=None, **overrides):
+        sha = sha or self.commit("apps/agent-server/a.ts")
         fake = FakeGitea(responses)
         self.addCleanup(fake.close)
         env = {
@@ -308,6 +311,49 @@ class WaitDeployTests(DeployTestBase):
         result, _, _, _ = self.wait([[status(AGENT_JOB, "failure"), status(FRONTEND_JOB, "pending")]])
         self.assertEqual(result.returncode, 1)
         self.assertIn("FAILED .gitea/workflows/agent.yml failure", result.stdout)
+
+    def serve_dev(self):
+        """把当前提交放到远端的 dev 上，让 git fetch 从本地裸仓库取。返回要加的环境变量。"""
+        remote = self.root / "remote.git"
+        self.assertEqual(run(["git", "init", "-q", "--bare", str(remote)]).returncode, 0)
+        self.git("push", "-q", str(remote), "HEAD:refs/heads/dev")
+        self.git("remote", "set-url", "origin", "git@git.example.com:team/demo-app.git")
+        ssh = self.root / "fake-ssh"
+        ssh.write_text(f"#!/bin/sh\nexec git upload-pack '{remote}'\n")
+        ssh.chmod(0o755)
+        return {"GIT_SSH_COMMAND": str(ssh), "GIT_SSH_VARIANT": "simple"}
+
+    def test_cancelled_pipeline_follows_the_newer_push(self):
+        sha = self.commit("apps/agent-server/a.ts")
+        newer = self.commit("apps/agent-server/b.ts")
+        docs_only = self.commit("README.md")
+        env = self.serve_dev()
+        result, _, fake, _ = self.wait({
+            sha: [
+                {**status(AGENT_JOB, "failure", 60), "description": "Has been cancelled"},
+                status(FRONTEND_JOB, "success", 60),
+            ],
+            newer: [status(AGENT_JOB, "success", 60)],
+        }, sha=sha, **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"SUPERSEDED .gitea/workflows/agent.yml {sha[:12]} -> {newer[:12]}", result.stdout)
+        self.assertTrue(any(docs_only in path for path in fake.paths))
+
+    def test_cancelled_pipeline_without_newer_push_fails_after_a_while(self):
+        sha = self.commit("apps/agent-server/a.ts")
+        env = self.serve_dev()
+
+        def cancelled(seconds_ago):
+            return {sha: [
+                {**status(AGENT_JOB, "failure", seconds_ago), "description": "Has been cancelled"},
+                status(FRONTEND_JOB, "success", 60),
+            ]}
+
+        result, _, _, _ = self.wait(cancelled(0), sha=sha, DEV_FLOW_CALL_SECONDS="0.3", **env)
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        result, _, _, _ = self.wait(cancelled(600), sha=sha, **env)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAILED .gitea/workflows/agent.yml cancelled", result.stdout)
 
     def test_returns_keep_waiting_when_call_budget_runs_out(self):
         result, _, _, _ = self.wait([[status(AGENT_JOB, "pending"), status(FRONTEND_JOB, "pending")]],
