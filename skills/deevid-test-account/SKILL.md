@@ -66,7 +66,41 @@ python3 -I <skill-dir>/scripts/account.py restore-group e2e-pro
 - **访客**：访客 ID 每个域名不同，先在要测的域名上 `open e2e-guest` 再切，恢复之后才能换域名。
 - 分组只通过这两个命令改，不用 TablePro 等工具直接改库：Redis 里有一小时的缓存，只改库时新旧两组会混着出现。实验本身的配置（流量、胜出组、条件）是所有人共用的，不改。
 
-## 4. 收尾
+## 4. 公用脚本
+
+点按钮、读弹窗、截图、调接口、操作画布、和 agent 对话、等生成结束，先用 `scripts/e2e.mjs`，不要自己再写一套：
+
+```bash
+ego-browser nodejs <<'EOF'
+const e2e = await import("file://<skill-dir>/scripts/e2e.mjs");
+const page = (await useTaskSpace("<task space 名>")).page("p1");
+await e2e.prepare(page);
+const projectId = await e2e.newProject(page);
+await e2e.sendChat(page, "Generate exactly one image: a red ball. Do not ask questions.");
+console.log(await e2e.waitChat(page), await e2e.waitAssets(page, "IMAGE", projectId));
+await e2e.selectNode(page, (await e2e.nodes(page))[0].id);
+await e2e.shot(page, "<流程目录>/e2e/acceptance/evidence/1/A1-1.png");
+EOF
+```
+
+| 用途 | 函数 |
+| --- | --- |
+| 页面 | `prepare(page, { width, height })` 固定视口，**每个脚本开头都要调**；`shot(page, 路径)`；`until(检查函数, { timeout, every })` |
+| 控件 | `click(page, 名字, { within, nth, button, timeout })`，名字是 `aria-label` 或按钮文字，字符串要完全相等，也可以给正则；`control(page, 名字)` 只看状态不点；`overlays(page)` 读开着的弹窗、菜单和气泡 |
+| 提示条和请求 | `record(page)` 开始记，整页刷新后重新调；`recorded(page)` 取记录；`waitToast(page, 正则)` |
+| 接口 | `api(page, 方法, 路径, 请求体)` 用页面的登录态调测试后端，直接返回数据；`apiMany(page, [[方法, 路径, 请求体], …])` |
+| 生成 | `assets(page, "VIDEO", { projectId })`；`waitAssets(page, "VIDEO", projectId, { count, timeout })` |
+| 画布 | `newProject(page)`、`openCanvas(page, projectId)`、`nodes(page)`、`selectNode(page, 标题或 id)`、`nodeMenu(page, 标题或 id)`、`fitCanvas(page)`、`blankPoint(page)`、`settle(page)` |
+| 时间线 | `clips(page)`，只有视频和音频片段，没有字幕 |
+| 对话 | `sendChat(page, 文字)`、`waitChat(page)`、`chatText(page)` |
+
+- 点不到时错误里会列出当时看得见的控件，照着改名字，不用另外写脚本去查。
+- 等待类函数到时间返回 `false`、`null` 或 `done: false`，不代表失败，再调一次接着等。单个脚本控制在 90 秒以内，命令超时设得比它长。
+- 测 PR 预览或本地前端时，`newProject`、`openCanvas` 传 `{ site: "<那个地址>" }`。
+- 自己建的项目用完删掉：`api(page, "DELETE", "/creative-projects/<projectId>")`。报告里要留给用户看的不删。
+- 只服务这个需求的函数写在流程目录的 `e2e/` 下。换个需求也用得上的，或者页面改版后这里的函数失效了，直接改 `e2e.mjs`，在 dev 站点跑通再存，并在回复里说一声。
+
+## 5. 收尾
 
 - 切过分组的账号都已经 `restore-group`。
 - 报告里写明每个场景用的账号、当时的套餐和积分，以及实验分组。
