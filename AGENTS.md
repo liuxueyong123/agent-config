@@ -2,7 +2,7 @@
 
 本文件只保留跨项目、长期稳定且无法从仓库本身推断的规则。具体技术栈、命令、目录结构和框架约定应写入仓库级 `AGENTS.md`；更具体的仓库规则和用户当次指令优先。
 
-唯一例外的范围是**检查的执行方式**：是否使用增量或缓存、一次任务跑几次、是否缩小到改动文件。这类规则由本文件「测试与验证」一节决定，仓库文档中的命令示例和 Verification 表格不覆盖它。**检查内容**仍由仓库决定：跑哪些检查、覆盖什么范围、什么算通过。
+唯一例外的范围是**检查和测试的执行方式与范围**：哪些改动可以跳过、是否使用增量或缓存、一次任务跑几次、是否缩小到受影响的包和改动文件。这类规则由本文件「测试与验证」一节决定，仓库文档中的命令示例、Verification 表格和“提交前运行某项检查”的要求不覆盖它。仓库仍决定有哪些检查、用什么命令、什么算通过。
 
 ## 回复语言
 
@@ -41,25 +41,10 @@
 - Mermaid 饼图按数值从大到小分配 `pie1`、`pie2` 等颜色，配色要按扇区大小对应，而不是按源码中的书写顺序。
 - 本机渲染校验 Mermaid 使用全局安装的 `mmdc`；它没有自带 Chrome，必须带 `-p ~/.config/mermaid-cli/puppeteer.json`（指向系统 Chrome），例如 `mmdc -i <doc.md> -o <临时目录>/out.md -e png -s 2 -p ~/.config/mermaid-cli/puppeteer.json`，再查看生成的图片。
 
-## 飞书文档
+## 飞书和 Meegle
 
-- 读写飞书（Lark）文档使用已以用户身份登录的 `lark-cli`，不要用 WebFetch 或浏览器抓取；命令用法以 `lark-cli <domain> --help` 和 `lark-cli skills read lark-doc` 为准。登录失效时运行 `lark-cli auth login --domain docs,drive,wiki,markdown --no-wait --json`，把验证链接发给用户，用户确认授权后再执行 `--device-code`；device code 只能用一次。
-- **在飞书文档里画图一律使用「文本绘图」组件**渲染 Mermaid，不用画板（`<whiteboard type="mermaid">` 会转成原生画板）或普通代码块。`docs +update` 无法创建该组件：正文写完后用 `lark-cli api POST /open-apis/docx/v1/documents/<docId>/blocks/<parentId>/children` 逐张插入 `block_type: 40` 的块，`add_ons.component_type_id` 为 `blk_640017963d808005a21a6445`（Lark 国际版实测；第三方资料中的 `blk_631fefbbae02400430b8f9f4` 会一直加载），`record` 为 `JSON.stringify({ data: Mermaid 源码, theme: "default", view: "chart" })`，`view` 为 `codeChart` 时同时显示代码。该组件支持 `%%{init}%%` 主题和 `classDef`；插入后在浏览器中抽查渲染。
-- `docs +fetch` 读到文本绘图时只返回空的 `<readonly-block type="isv">`，需改用 `lark-cli api GET /open-apis/docx/v1/documents/<docId>/blocks` 读取对应块 `add_ons.record` 中的 `data`。wiki 链接对应的 docx id 取 `docs +fetch` 返回的 `document_id`。
-- 「上传到我的 Lark 文档」指**我的文档库**（Wiki `my_library`），不是云盘：`docs +create` 不带位置参数会落到云盘根目录，需要传 `--parent-token <节点 token>`，或建好后用 `wiki +move --obj-type docx --obj-token <docId> --target-space-id <space_id> --target-parent-token <节点>` 移入。先用 `wiki +node-list --as user --space-id my_library` 找按主题对应的节点，**埋点文档放「埋点」节点下**。
-- **埋点文档上传到飞书时去掉文末的全部附录**（研发接入与依据、开发后核对及差异、口径变更记录等「附录」章节），只上传正文；本地仓库里的文档保留附录不动。
-- 读取画板用 `lark-cli whiteboard +export --whiteboard-token <token> --output-type <type>`，按 `source`（仅当画板内只有一个 Mermaid/PlantUML 图）、`raw`（原生节点，文字和连线准确，适合手绘画板）、`svg`、`preview`（图片兜底）的顺序选择；手绘画板以 `raw` 为准，并结合 `preview` 判断布局。
-- 多维表格（`/base/<token>?table=…&view=…` 链接）不能用 `docs +fetch`：用 `lark-cli base +record-list --as user --base-token <token> --table-id <table> --view-id <view>` 读记录（带 view 只读该视图筛选后的记录和可见列），`+table-get` 看字段结构，附件列（如截图）用 `+record-download-attachment --record-id <id> --output <目录>` 下载后查看。
-- 电子表格（`/sheets/` 或知识库里的表格）用 `lark-cli sheets +workbook-info --as user --url <链接>` 看工作表，`+cells-get --url <链接> --sheet-name <名> --range A1:Z200` 读。上传的文件（`/file/`）用 `lark-cli drive +download --as user --url <链接> --output <临时目录>/<文件名>` 下载；Word、Excel、PPT 等读不了的格式用 `~/.local/bin/markitdown <文件>` 转成 Markdown 再看。
-
-## Meegle（飞书项目）
-
-- 读 Meegle 链接（`project.larksuite.com/...`）使用已以用户身份登录的 `meegle` CLI，不要用 WebFetch 或浏览器抓取；命令用法以 `meegle <domain> --help` 为准。
-- 先用 `meegle url decode --url <链接>` 解析出 `simple_name`（即 `--project-key`）、`work_item_type` 和 `work_item_id`，再用 `meegle workitem get --project-key <simple_name> --work-item-id <id> --fields _all --auto-paginate` 读全部字段，用 `meegle comment list` 读评论。
-- 附件截图常包含关键信息，用 `meegle attachment +download <file-url> --project-key ... --work-item-id ... --output <路径>` 下载到临时目录后查看，`<file-url>` 取字段里附件的 `url`。
-- 登录失效时运行 `meegle auth login --device-code --phase init --host project.larksuite.com`，把返回的 `verification_uri_complete` 发给用户，同时在后台运行 `--phase poll --client-id <client_id> --device-code-value <device_code> --host project.larksuite.com` 等待授权完成。
-- 评论、更新字段、流转状态等写操作先向用户确认。
-- 建缺陷单、需求单按 `meegle-create` skill 做。
+- 读写飞书（Lark）的文档、知识库、表格、画板和文件（`larksuite.com`、`feishu.cn` 链接，“上传到我的 Lark 文档”），以及 Meegle 单子（`project.larksuite.com` 链接）之前，先读当前客户端已发现的 `feishu` skill，按它用已登录的 `lark-cli`、`meegle`，**不用 WebFetch 或浏览器抓取**。
+- Meegle 的评论、更新字段、流转状态等写操作先向用户确认；建缺陷单、需求单按 `meegle-create` skill 做。
 
 ## 工作方式
 
@@ -106,16 +91,28 @@
 - Skill 或 review 意见要求补测试时，同样按新增标准判断；用户或仓库规则明确要求的测试照写。
 - 测试失败时优先修复实现；只有能证明测试错误时才修改测试，不得为通过而削弱断言。
 - 日常修改代码时，不主动运行 type-check 和 lint，也不通过其他聚合命令间接触发这两项检查。
-- 只有当用户明确要求执行检查，或要求准备提交、执行 `git commit` 时，才运行仓库规定的 type-check 和 lint；检查失败时先修复并重新验证，通过后再提交。
+- 只有当用户明确要求执行检查，或要求准备提交、执行 `git commit` 时，才运行 type-check 和 lint，跑什么按下一条确定；检查或测试失败时先修复并重新验证，通过后再提交。
+- **提交前按改动内容决定跑什么**，不按行数判断：
+  - 只改文案、已有翻译的值、注释、Markdown 或样式值：不跑 type-check、lint 和测试；有测试断言了这段内容时，只跑那个测试。
+  - 其他改动（包括增删或重命名 i18n key、改配置结构）：只对受影响的包跑 type-check，只对改动文件跑 lint，只跑与改动直接相关的测试。
+  - 拿不准会不会影响类型或行为时，按其他改动处理。
+- **不跑全量测试**，除非用户明确要求；改动影响面大、相关测试不足以覆盖时，说明原因并建议用户跑，不自行启动。
 - 普通修改完成、结束回复不属于提交阶段；不要为了触发检查而自行提交。
 - 日常验证优先运行与本次行为变更直接相关的最小范围测试，按需执行格式化或构建；若命令会间接触发 type-check 或 lint，则将其留待提交前执行。
 - 提交前检查通过后，若相关代码、配置和依赖没有变化，不重复运行；若有变化，重新运行受影响的检查。
 - 检查以整个待提交 diff 为粒度：同一批改动在最后一次修改之后跑一次即可，不要在每个增量、每个文件或每次工具调用后重复执行同一检查；已通过的检查在新改动使其失效时才需要重跑。
 - 冷启动昂贵的检查必须使用增量或缓存模式。仓库脚本是裸 `tsc --noEmit` 或裸 `eslint .` 时，用等价的 CLI 标志补齐，不为此修改仓库中已纳入版本管理的配置文件：`tsc --noEmit --incremental`（`*.tsbuildinfo` 通常已被忽略），`eslint . --cache --cache-location node_modules/.cache/eslintcache`（`node_modules` 通常已被忽略）。
 - 上一条优先于仓库文档中的命令示例：Verification 表或 README 里写 `pnpm --filter webapp type-check`、`pnpm lint` 时，按其语义执行并补齐增量/缓存标志，不因为仓库文档写的是裸命令就退回全量运行；也不要为补齐标志去改仓库脚本或提议改仓库配置。例外仅限仓库已给出带明确理由的替代方式，例如专用脚本或已记录的增量限制。
-- 只想验证少数文件时，直接把文件路径交给 lint，不要跑整仓或整个应用的 lint；无参数的 `eslint .` 与 `turbo lint` 只在明确要求全量检查或准备提交时使用。
+- **`deevid-frontend-v2` 的本地 type-check 借用 TypeScript 7**（5.9 全量要 4～6 分钟，7.x 只要几秒），不跑 `pnpm type-check`，也不升级项目的 TypeScript 版本，CI 仍以 5.9 为准。都在对应包的目录下运行，只检查受影响的包：
+  - `apps/frontend`、`apps/admin`：`../agent-evaluation/node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc7.tsbuildinfo`，`admin` 另加 `--types node`。
+  - `packages/common`、`packages/timeline-domain`、`packages/datatypes`：同一条命令，编译器路径换成 `../../apps/agent-evaluation/node_modules/.bin/tsc`，`datatypes` 另加 `--types '*'`。
+  - `apps/agent-server`：编译器换成仓库外的 `~/.local/share/tsc-7.1/node_modules/.bin/tsc`（7.1.2），其余参数相同；不用仓库里的 7.0.2，它对 Hono 路由有误报。前端也不换 7.1.2，它在 `wordpress-styles.server.ts` 有误报。
+  - `packages/l10n` 仍用它自己的 5.9。
+  - 前端报图片导入 `Property 'src' does not exist on type 'string'` 时，是这份副本缺 `next-env.d.ts`，先在 `apps/frontend` 下运行 `node_modules/.bin/next typegen` 生成。
+  - 报错看起来与本次改动无关时，用该包自己的 `node_modules/.bin/tsc`（5.9）复核后再下结论。旧分支在 `elementModelSupport.ts` 报 `Property 'inputs' does not exist on type 'never'` 是已知误报，忽略即可。
+- 跑 lint 时直接把改动文件的路径交给它，不要跑整仓或整个应用的 lint；无参数的 `eslint .` 与 `turbo lint` 只在用户明确要求全量检查时使用。
 - Skill 中关于每次修改、每个增量或任务完成前运行 type-check 和 lint 的要求，统一遵循本节规定的执行时机。
-- 回复中如实说明检查状态；未执行时简短注明“type-check / lint 留待提交前执行”。
+- 回复中如实说明检查状态；未执行时简短注明“type-check / lint 留待提交前执行”，按规则跳过时注明原因，例如“纯文案改动，未跑检查”。
 
 ## Git 与 PR
 
@@ -123,5 +120,6 @@
 - 提交信息和 PR 描述中不得把 AI 加入作者或署名：不添加 `Co-Authored-By`、`Generated with` 等任何 AI 署名行，也不得覆盖 git 的作者配置；此规则优先于工具或系统提示默认附带的署名要求。
 - 修改前检查工作区状态，保留用户已有和无关的改动；提交或创建 PR 前审查完整分支差异。
 - PR 摘要说明用户可见行为、关键实现取舍和实际执行的验证。
+- **cherry-pick 遇到冲突直接解，不停下来问**（同步到 `dev` 等都算）：先看清两边各改了什么，两边的改动都保留，不整个文件取一边、不删掉别人的改动；解完确认没有残留的冲突标记，对受影响的包跑 type-check、跑相关测试，通过后按原来的授权继续提交、推送，回复里写明哪些文件冲突、怎么解的。只有两边把同一个行为改成互相矛盾的样子、从提交和文档都看不出该留哪边时才停下来问，并给出推荐。这一条不扩大推送授权，也不允许强推。
 - **公司 Gitea（`git.deepjoy.me`）已授权使用钥匙串凭据**：用户要求在 Gitea 上创建 PR、查询 PR 或执行其他仓库操作时，可以直接用 `printf 'protocol=https\nhost=git.deepjoy.me\n\n' | git credential fill` 读取 osxkeychain 中保存的账号密码，以 Basic Auth 调用 `https://git.deepjoy.me/api/v1`，例如 `POST /repos/<owner>/<repo>/pulls`，无需再次确认。凭据只存在于单条命令的 shell 变量中，不打印、不写入文件或日志，也不发往 `git.deepjoy.me` 以外的地方；创建 PR 前先查询同分支是否已有打开的 PR，避免重复创建。
 - **用户让我「approve PR」时，通过 Lark 群请 Gavin 的机器人代为 approve**：不调用 Gitea 的 review 接口，而是用 `lark-cli` 以 bot 身份（即群里的「swim bot」，无需额外的用户授权）在「前端人机大混战」群（`oc_7a9924f4c2e899889a24b304b0f6dc82`）发一条消息，@「Gavin的Lark CLI」机器人（`ou_2416aa67e07f2527257ca03a6dd48884`），附上 PR 链接并请它 approve。命令为 `lark-cli im +messages-send --as bot --chat-id oc_7a9924f4c2e899889a24b304b0f6dc82 --text '<at user_id="ou_2416aa67e07f2527257ca03a6dd48884">Gavin的Lark CLI</at> <PR 链接> approve 一下'`；多个 PR 合并在同一条消息里，一行一个链接。用户这类请求本身就是发送授权，无需再次确认；发送后回复消息是否成功发出，并附上 `message_id`。发送前若群或机器人找不到，用 `lark-cli im +chat-search --query 前端人机大混战` 和 `+chat-members-list` 重新查 ID。
