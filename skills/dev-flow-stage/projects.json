@@ -5,6 +5,7 @@
     "settleSeconds": 120,
     "devUrls": {
       "site": "https://deevid-dev.deepjoy.me",
+      "preview": "https://pr-deevid-frontend-v2.deepjoy.me",
       "agentServer": "https://agents-dev.deepjoy.me"
     },
     "pipelines": [

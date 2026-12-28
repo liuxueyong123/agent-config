@@ -5,7 +5,7 @@
 ```markdown
 ## deevid-frontend-v2
 
-- 在哪测：dev 站点 https://deevid-dev.deepjoy.me（已部署）
+- 在哪测：dev 站点 <完整的地址>（已部署）
 - 提交：功能分支 feat/xxx 的 a1b2c3d，已经 cherry-pick 到 dev（dev 上是 e4f5a6b）
 - 怎么启动：不用启动。本地测时写完整的命令和端口
 - 账号和登录：按 `deevid-test-account` skill。A1、A2 用 Pro 账号；A3 要免费账号；实验 XXX 要在 b 组，A4 要在 a 组

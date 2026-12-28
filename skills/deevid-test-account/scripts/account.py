@@ -21,8 +21,14 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 ACCOUNTS = Path.home() / ".config/deevid-e2e/accounts.json"
-DEFAULT_URL = "https://deevid-dev.deepjoy.me/app"
-API = "https://deevid-api-dev.deepjoy.me"
+# 测试环境的地址只登记在 dev-flow-stage 的 projects.json 里。密码只填到 LOGIN_HOSTS，管理密钥只发给 API。
+PROJECTS = json.loads(
+    (Path(__file__).resolve().parents[2] / "dev-flow-stage/projects.json").read_text(encoding="utf-8")
+)
+WEB = PROJECTS["deevid-frontend-v2"]["devUrls"]
+DEFAULT_URL = f"{WEB['site']}/app"
+LOGIN_HOSTS = tuple(urlsplit(WEB[name]).netloc for name in ("site", "preview"))
+API = PROJECTS["apollo-backend"]["devUrls"]["api"]
 RESULT = "@@RESULT@@"
 LEVELS = {
     # 层级：(查分组的接口, 改分组的接口, 主体参数名)
@@ -70,7 +76,7 @@ def allowed(url):
     if parts.username or parts.password:
         return False
     if parts.scheme == "https":
-        return parts.netloc in ("deevid-dev.deepjoy.me", "pr-deevid-frontend-v2.deepjoy.me")
+        return parts.netloc in LOGIN_HOSTS
     return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
 
 

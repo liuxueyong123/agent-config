@@ -140,6 +140,12 @@ class DeevidAccountTest(unittest.TestCase):
                 self.assertNotEqual(done.returncode, 0)
                 self.assertEqual(done.stdout, "")
 
+    def test_tokens_and_admin_key_go_to_the_test_api(self):
+        """登录令牌和管理密钥发给这个地址。它登记在 projects.json 里，这里另写一份，改错了会失败。"""
+        given = json.loads(self.open("pro").stdout)["given"]
+        self.assertEqual(given["api"], "https://deevid-api-dev.deepjoy.me")
+        self.assertEqual(given["url"], "https://deevid-dev.deepjoy.me/app")
+
     def test_profiles_sharing_an_email_count_as_one_account(self):
         def shared(account):
             return json.loads(self.open(account).stdout)["given"]["sameAccount"]

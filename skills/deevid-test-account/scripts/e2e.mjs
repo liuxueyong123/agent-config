@@ -3,11 +3,15 @@
 // 每个函数的第一个参数都是 page；用法清单见同目录上一层的 SKILL.md 第 4 节。
 // 这里只放换个需求也用得上的；只服务某个场景的写在自己的脚本里。
 // 页面里执行的代码（evaluate 的回调）看不到这个文件里的变量，要用的值从参数传进去。
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-export const SITE = "https://deevid-dev.deepjoy.me";
-const API = "https://deevid-api-dev.deepjoy.me";
+// 测试环境的地址只登记在 dev-flow-stage 的 projects.json 里。
+const PROJECTS = JSON.parse(
+  await readFile(new URL("../../dev-flow-stage/projects.json", import.meta.url), "utf8"),
+);
+export const SITE = PROJECTS["deevid-frontend-v2"].devUrls.site;
+const API = PROJECTS["apollo-backend"].devUrls.api;
 const CONTROLS =
   "button,a,[role=button],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=option],[role=tab],[role=radio],[role=switch],[role=checkbox]";
 

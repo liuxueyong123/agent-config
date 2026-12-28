@@ -23,11 +23,11 @@ description: 用 Deevid 测试账号登录测试环境、切换实验分组。�
 ## 2. 打开
 
 ```bash
-python3 -I <skill-dir>/scripts/account.py open e2e-pro --space "<task space 名>" --url https://deevid-dev.deepjoy.me/app --ab <实验名>
+python3 -I <skill-dir>/scripts/account.py open e2e-pro --space "<task space 名>" --ab <实验名>
 ```
 
 - 它用这个账号的 profile 建 task space（同名的已经在时接着用，新开一页），没登录时自动登录，最后打印账号现状。命令超时设 4 分钟：全新的 profile 第一次加载要一两分钟。
-- `--url` 默认是 dev 站点首页，也可以是 PR 预览或 `http://localhost:<端口>/…`，别的地址会被拒绝。每个域名各自登录一次。
+- `--url` 默认是 dev 站点首页，也可以是 PR 预览或 `http://localhost:<端口>/…`，别的地址会被拒绝。dev 站点和 PR 预览的地址在 `dev-flow-stage` skill 的 `projects.json` 里（`devUrls`）。每个域名各自登录一次。
 - `--ab` 查这个账号的实验分组，可以写多次；场景和实验无关时不写。结果在 `experiments` 里：`user` 是按账号分的组，`visitor` 是按访客分的组，`winner` 是已经定下的胜出组。
 
 打印的结果里：
