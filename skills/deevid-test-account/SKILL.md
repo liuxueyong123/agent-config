@@ -68,7 +68,7 @@ python3 -I <skill-dir>/scripts/account.py restore-group e2e-pro
 
 ## 4. 公用脚本
 
-点按钮、读弹窗、截图、调接口、操作画布、和 agent 对话、等生成结束，先用 `scripts/e2e.mjs`，不要自己再写一套：
+点按钮、读弹窗、截图、调接口、操作画布、拖动、逐帧记录、和 agent 对话、等生成结束，先用 `scripts/e2e.mjs`，不要自己再写一套：
 
 ```bash
 ego-browser nodejs <<'EOF'
@@ -90,10 +90,31 @@ EOF
 | 提示条和请求 | `record(page)` 开始记，整页刷新后重新调；`recorded(page)` 取记录；`waitToast(page, 正则)` |
 | 接口 | `api(page, 方法, 路径, 请求体)` 用页面的登录态调测试后端，直接返回数据；`apiMany(page, [[方法, 路径, 请求体], …])` |
 | 生成 | `assets(page, "VIDEO", { projectId })`；`waitAssets(page, "VIDEO", projectId, { count, timeout })` |
-| 画布 | `newProject(page)`、`openCanvas(page, projectId)`、`nodes(page)`、`selectNode(page, 标题或 id)`、`nodeMenu(page, 标题或 id)`、`fitCanvas(page)`、`blankPoint(page)`、`settle(page)` |
+| 画布 | `newProject(page)`、`openCanvas(page, projectId)`、`closeAgent(page)` 收起右边的 Agent 面板；`nodes(page)`、`addNode(page, "Image", { at })`、`selectNode(page, 标题或 id)`、`boxSelect(page, [标题或 id, …])`、`clearSelection(page)`、`nodeMenu(page, 标题或 id)`；`fitCanvas(page)`、`blankPoint(page)`、`settle(page)` |
+| 拖画布节点 | `dragNode(page, 标题或 id, { by: [横, 竖] })`，拖到某个位置上用 `{ to: [x, y] }`；返回移动距离、选中的节点、拖动中和松手后的工具栏和面板 |
+| 拖别的东西 | `dragMouse(page, [x, y], [x, y], { step, hold, shift, during })`，比如分隔线、时间线片段；`during` 在松手前执行，用来截图 |
+| 逐帧记录 | `watchFrames(page, 页面里执行的函数, 参数)` 开始，`stopFrames(page)` 取回，用来查动画和一闪而过的状态 |
 | 时间线 | `clips(page)`，只有视频和音频片段，没有字幕 |
 | 对话 | `sendChat(page, 文字)`、`waitChat(page)`、`chatText(page)` |
 
+拖画布节点的例子，测拖动时不显示工具栏和面板、移动 3px 算单击：
+
+```js
+await e2e.closeAgent(page);
+const node = await e2e.addNode(page, "Image");
+await e2e.clearSelection(page);
+const drag = await e2e.dragNode(page, node.id, {
+  by: [-160, 40],
+  during: () => e2e.shot(page, "<证据目录>/A1-dragging.png"),
+});
+// drag.dragFrames > 0 说明真的拖起来了，drag.overlayFrames === 0 说明拖动中每一帧都没有工具栏和面板
+await e2e.clearSelection(page);
+const tap = await e2e.dragNode(page, node.id, { by: [3, 0] });
+// tap.dragFrames === 0、tap.moved 为空，说明算单击；tap.overlays 是松手后显示的工具栏和面板
+```
+
+- **判断“拖动中没有出现”时，先看 `dragFrames` 大于 0**：没拖起来时 `overlayFrames` 也是 0。选中多个节点一起拖时，多选工具栏本来就一直显示，`overlayFrames` 大于 0 是正常的。
+- 画布会缩放和平移，每次操作前用 `nodes(page)` 重新取位置，不要把坐标写死在脚本里。
 - 点不到时错误里会列出当时看得见的控件，照着改名字，不用另外写脚本去查。
 - 等待类函数到时间返回 `false`、`null` 或 `done: false`，不代表失败，再调一次接着等。单个脚本控制在 90 秒以内，命令超时设得比它长。
 - 测 PR 预览或本地前端时，`newProject`、`openCanvas` 传 `{ site: "<那个地址>" }`。

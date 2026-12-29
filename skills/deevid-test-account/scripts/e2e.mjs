@@ -225,6 +225,71 @@ export const waitToast = (page, pattern, { timeout = 30_000 } = {}) =>
     timeout,
   });
 
+// ---------- 拖动和逐帧记录 ----------
+
+// 从 from 按住左键，每步最多 step 像素移到 to，再松手；from、to 是 [x, y]。拖分隔线、时间线片段等都能用。
+// shift 是真的按下 Shift 键。during 在移到位、松手之前执行，用来截图或读状态；它抛错时也会先松手。
+export async function dragMouse(page, from, to, { step = 8, hold = 150, shift = false, during } = {}) {
+  const [x, y] = from;
+  const steps = Math.max(1, Math.ceil(Math.hypot(to[0] - x, to[1] - y) / step));
+  await page.mouse.move(x, y, { label: "drag from here" });
+  if (shift) await page.keyboard.down("Shift");
+  try {
+    await page.mouse.down();
+    try {
+      for (let i = 1; i <= steps; i += 1) {
+        await page.mouse.move(x + ((to[0] - x) * i) / steps, y + ((to[1] - y) * i) / steps);
+      }
+      await sleep(hold);
+      await during?.();
+    } finally {
+      await page.mouse.up();
+    }
+  } finally {
+    if (shift) await page.keyboard.up("Shift");
+  }
+}
+
+// 开始逐帧记录：probe 在页面里每帧执行一次，返回要记的值（能转成 JSON，不要带时间）。
+// 参数从 arg 传进去。用来查动画和一闪而过的状态，隔一会儿看一次会漏掉。
+export const watchFrames = (page, probe, arg = null) =>
+  page.evaluate(`(() => {
+    window.__e2eFrames?.stop();
+    const probe = ${probe};
+    const arg = ${JSON.stringify(arg)};
+    const rows = [];
+    let on = true;
+    let error = null;
+    const start = performance.now();
+    window.__e2eFrames = { rows, stop: () => { on = false; return error; } };
+    const tick = () => {
+      if (!on) return;
+      try {
+        const value = probe(arg);
+        const key = JSON.stringify(value);
+        const last = rows.at(-1);
+        if (last?.key === key) last.frames += 1;
+        else rows.push({ at: Math.round(performance.now() - start), frames: 1, key, value });
+      } catch (reason) {
+        error = String(reason);
+        on = false;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  })()`);
+
+// 停止并取回记录：[{ at, frames, value }]，连续相同的帧合成一条，at 是开始记之后的毫秒数，frames 是持续的帧数。
+export async function stopFrames(page) {
+  const { rows, error } = await page.evaluate(() => {
+    if (!window.__e2eFrames) throw new Error("还没调 watchFrames，或者页面整个刷新过");
+    const error = window.__e2eFrames.stop();
+    return { error, rows: window.__e2eFrames.rows.map(({ at, frames, value }) => ({ at, frames, value })) };
+  });
+  if (error) throw new Error(`逐帧记录中断：${error}`);
+  return rows;
+}
+
 // ---------- 接口 ----------
 
 // 用页面的登录态调测试环境的后端，一次可以给多个 [方法, 路径, 请求体]，按顺序返回 { status, body }。
@@ -370,14 +435,26 @@ async function waitCanvas(page) {
   await settle(page);
 }
 
-// 等画布停下来：平移、缩放动画结束，节点的位置和大小也不再变。
+// 收起画布右边的 Agent 面板，等画布变宽的动画结束；本来就收着时什么也不做。
+export async function closeAgent(page) {
+  if (!(await control(page, "Collapse agent chat"))) return;
+  await click(page, "Collapse agent chat");
+  const closed = await until(async () => !(await control(page, "Collapse agent chat")), {
+    timeout: 5000,
+    every: 100,
+  });
+  if (!closed) throw new Error("点了 Collapse agent chat，Agent 面板没有收起");
+  await settle(page);
+}
+
+// 等画布停下来：画布区域的大小不再变，平移、缩放动画结束，节点的位置和大小也不再变。
 export async function settle(page, { timeout = 10_000 } = {}) {
   let previous = "";
   let same = 0;
   return until(
     async () => {
       const now = await page.evaluate(() =>
-        [...document.querySelectorAll(".react-flow__viewport,.react-flow__node")]
+        [...document.querySelectorAll(".react-flow,.react-flow__viewport,.react-flow__node")]
           .map((element) => `${element.style.transform}${element.offsetWidth}x${element.offsetHeight}`)
           .join(),
       );
@@ -408,9 +485,10 @@ export const nodes = (page) =>
     }),
   );
 
-// 节点上没被挡住、又不是按钮的一点。which 是节点标题，或者节点 id 的开头。
-async function nodePoint(page, which) {
-  const point = await page.evaluate((which) => {
+// 节点上没被挡住、又不是按钮的一点；drag 为真时还要能从这里拖起来。which 是节点标题，或者节点 id 的开头。
+async function nodePoint(page, which, { drag = false } = {}) {
+  const avoid = `button,a,input,textarea,[role=button],[contenteditable=true]${drag ? ",.nodrag" : ""}`;
+  const point = await page.evaluate(({ which, avoid, drag }) => {
     const all = [...document.querySelectorAll(".react-flow__node")];
     const title = (node) =>
       node.querySelector('button[aria-label="Rename node"]')?.innerText.trim();
@@ -418,18 +496,23 @@ async function nodePoint(page, which) {
     const matched = found.length > 0 ? found : all.filter((node) => node.dataset.id.startsWith(which));
     if (matched.length !== 1) return { error: `匹配到 ${matched.length} 个节点` };
     const box = matched[0].getBoundingClientRect();
+    // 框选后有一层透明的框盖住选中的节点，拖它就是拖这些节点。
+    const covers = (top) =>
+      drag &&
+      matched[0].classList.contains("selected") &&
+      top.classList.contains("react-flow__nodesselection-rect");
     for (const fy of [0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9]) {
       for (const fx of [0.5, 0.3, 0.7, 0.15, 0.85]) {
         const x = box.x + box.width * fx;
         const y = box.y + box.height * fy;
         const top = document.elementFromPoint(x, y);
-        if (top && matched[0].contains(top) && !top.closest("button,input,textarea,[contenteditable=true]")) {
+        if (top && (covers(top) || (matched[0].contains(top) && !top.closest(avoid)))) {
           return { x, y };
         }
       }
     }
-    return { error: "节点不在屏幕里，或者被挡住了" };
-  }, which);
+    return { error: "节点不在屏幕里、被挡住了，或者全是按钮和输入框" };
+  }, { which, avoid, drag });
   if (point.error) throw new Error(`点不到节点 ${which}：${point.error}`);
   return point;
 }
@@ -464,6 +547,163 @@ export const blankPoint = (page) =>
     }
     return null;
   });
+
+// 点空白处，取消选中。
+export async function clearSelection(page) {
+  const point = await blankPoint(page);
+  if (!point) throw new Error("画布上没有空白处可点");
+  await page.mouse.click(point.x, point.y, { label: "clear selection" });
+  const cleared = await until(async () => !(await nodes(page)).some((node) => node.selected), {
+    timeout: 3000,
+    every: 100,
+  });
+  if (!cleared) throw new Error("点了空白处，节点还选中着");
+}
+
+// 右键空白处新建节点，kind 是菜单里的文字，比如 Image、Video、Text。返回新节点。
+// at 是右键的屏幕位置 [x, y]，节点以它为中心；不给时随便找一块空白，建完缩放到全部节点可见。
+export async function addNode(page, kind, { at } = {}) {
+  const before = new Set((await nodes(page)).map((node) => node.id));
+  const point = at ? { x: at[0], y: at[1] } : await blankPoint(page);
+  if (!point) throw new Error("画布上没有空白处可以右键");
+  const blank = await page.evaluate(
+    ({ x, y }) => !!document.elementFromPoint(x, y)?.classList.contains("react-flow__pane"),
+    point,
+  );
+  if (!blank) throw new Error(`(${point.x}, ${point.y}) 不是画布空白处，换一个 at`);
+  await page.mouse.click(point.x, point.y, { button: "right", label: "open canvas menu" });
+  await page.waitForSelector("[role=menu]", { timeout: 5000 });
+  await click(page, kind, { within: "[role=menu]" });
+  const added = await until(async () => (await nodes(page)).find((node) => !before.has(node.id)), {
+    timeout: 10_000,
+    every: 200,
+  });
+  if (!added) throw new Error(`点了 ${kind}，10 秒没有出现新节点`);
+  if (at) await settle(page);
+  else await fitCanvas(page);
+  return (await nodes(page)).find((node) => node.id === added.id);
+}
+
+// 每帧要看的：正在拖的节点、选中的节点，以及看得见的工具栏和面板（透明的不算）。
+// 框选后拖的是选择框，节点没有 dragging 类名，所以按住期间位置变了的也算在拖。
+// state 是这一次记录自己的对象，第一帧存下起始位置，并开始看鼠标有没有按着。
+const canvasFrame = (state) => {
+  // 找不到这一层时要报错，不然会把“没找到”当成“没有露出来”。
+  if (!document.querySelector("[data-canvas-overlay-layer]")) {
+    throw new Error("页面上没有 data-canvas-overlay-layer，工具栏和面板的结构变了，要改 e2e.mjs");
+  }
+  const all = [...document.querySelectorAll(".react-flow__node")];
+  if (!state.start) {
+    state.start = new Map(all.map((node) => [node.dataset.id, node.style.transform]));
+    addEventListener("pointerdown", () => (state.held = true), { capture: true, once: true });
+    addEventListener("pointerup", () => (state.held = false), { capture: true, once: true });
+  }
+  const ids = (test) => all.filter(test).map((node) => node.dataset.id);
+  const overlays = [...document.querySelectorAll("[data-canvas-overlay-layer] > * > *")]
+    .filter((anchor) => {
+      const content = anchor.firstElementChild;
+      return (
+        content?.getBoundingClientRect().width > 1 &&
+        content.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+      );
+    })
+    .map((anchor) => ({
+      node: anchor.dataset.canvasOverlayNode ?? null,
+      side: anchor.dataset.canvasOverlaySide ?? null,
+    }));
+  return {
+    dragging: ids(
+      (node) =>
+        node.classList.contains("dragging") ||
+        (state.held && node.style.transform !== state.start.get(node.dataset.id)),
+    ),
+    selected: ids((node) => node.classList.contains("selected")),
+    overlays,
+  };
+};
+
+// 拖一个节点，全程逐帧记录。by 是移动的 [横, 竖] 像素；to 是松手的屏幕位置，用来拖到底部生成器这类目标上。
+// 选中多个节点后拖其中一个，就是一起拖。step、hold、shift、during 见 dragMouse。返回：
+//   moved      每个位置变了的节点在屏幕上移动的 [横, 竖] 像素，{ 节点 id: [横, 竖] }。
+//              超过 4px 才算拖动，起步这几像素不算，所以比鼠标走的少一点；step 越小差得越少
+//   panned     拖动时画布也平移了（拖到边缘会自动平移），这时 moved 不等于鼠标走的距离
+//   selected   松手后选中的节点 id
+//   overlays   松手后看得见的工具栏和面板，[{ node, side }]
+//   dragFrames 节点处于拖动状态的帧数，0 说明没有拖起来，只算单击
+//   overlayFrames 其中看得见工具栏或面板的帧数
+//   frames     完整的逐帧记录，格式见 stopFrames
+export async function dragNode(page, which, { by, to, settleMs = 600, ...options } = {}) {
+  if (!by === !to) throw new Error("dragNode 要给 by 或 to 中的一个");
+  const { x, y } = await nodePoint(page, which, { drag: true });
+  const viewport = () =>
+    page.evaluate(() => document.querySelector(".react-flow__viewport").style.transform);
+  const [before, viewBefore] = [await nodes(page), await viewport()];
+  await watchFrames(page, canvasFrame, {});
+  let frames;
+  try {
+    await dragMouse(page, [x, y], to ?? [x + by[0], y + by[1]], options);
+    await sleep(settleMs);
+  } finally {
+    frames = await stopFrames(page);
+  }
+  const after = await nodes(page);
+  const moved = {};
+  for (const node of after) {
+    const old = before.find((item) => item.id === node.id);
+    if (old && (old.x !== node.x || old.y !== node.y)) moved[node.id] = [node.x - old.x, node.y - old.y];
+  }
+  const count = (rows) => rows.reduce((sum, row) => sum + row.frames, 0);
+  const dragging = frames.filter(({ value }) => value.dragging.length > 0);
+  const { selected, overlays } = frames.at(-1).value;
+  return {
+    moved,
+    panned: viewBefore !== (await viewport()),
+    selected,
+    overlays,
+    dragFrames: count(dragging),
+    overlayFrames: count(dragging.filter(({ value }) => value.overlays.length > 0)),
+    frames,
+  };
+}
+
+// 从空白处拉框，选中 which 里的全部节点（标题或 id 的开头）。返回选中的节点，框到了别的也在里面。
+export async function boxSelect(page, which) {
+  const all = await nodes(page);
+  const picked = which.map((name) => {
+    const titled = all.filter((node) => node.title === name);
+    const found = titled.length > 0 ? titled : all.filter((node) => node.id.startsWith(name));
+    if (found.length !== 1) throw new Error(`${name} 匹配到 ${found.length} 个节点`);
+    return found[0];
+  });
+  const left = Math.min(...picked.map((node) => node.x)) - 20;
+  const top = Math.min(...picked.map((node) => node.y)) - 40;
+  const right = Math.max(...picked.map((node) => node.x + node.width)) + 20;
+  const bottom = Math.max(...picked.map((node) => node.y + node.height)) + 20;
+  const corners = [
+    [[left, top], [right, bottom]],
+    [[right, top], [left, bottom]],
+    [[left, bottom], [right, top]],
+    [[right, bottom], [left, top]],
+  ];
+  const start = await page.evaluate(
+    (points) =>
+      points.findIndex(([x, y]) =>
+        document.elementFromPoint(x, y)?.classList.contains("react-flow__pane"),
+      ),
+    corners.map(([from]) => from),
+  );
+  if (start < 0) throw new Error("四个角都不是画布空白处，拉不了框；先 fitCanvas 或把节点挪开");
+  await dragMouse(page, ...corners[start], { step: 20 });
+  const selected = await until(
+    async () => {
+      const now = (await nodes(page)).filter((node) => node.selected);
+      return picked.every(({ id }) => now.some((node) => node.id === id)) && now;
+    },
+    { timeout: 3000, every: 100 },
+  );
+  if (!selected) throw new Error("拉了框，没有全部选中");
+  return selected;
+}
 
 // 让全部节点都进到屏幕里。
 export async function fitCanvas(page) {
