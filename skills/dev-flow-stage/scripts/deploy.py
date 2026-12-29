@@ -3,7 +3,8 @@
 
 用法：
   deploy.py needs <仓库目录> [--base <提交>]
-  deploy.py wait <仓库目录> <dev 上的提交> <流水线文件>...
+  deploy.py wait [--here] <仓库目录> <dev 上的提交> <流水线文件>...
+  deploy.py look <仓库目录> <dev 上的提交> <流水线文件>... [--since <时间戳>]
 
 needs：用 git diff --name-only <base> HEAD 的文件去配测试环境流水线的 on.push.paths，
   每条被触发的流水线打印一行 TRIGGERED <流水线文件> deploy|no-deploy，最后一行 DEPLOY yes|no。
@@ -11,17 +12,25 @@ needs：用 git diff --name-only <base> HEAD 的文件去配测试环境流水�
   退出码：0 需要部署；3 不需要；2 出错。
 
 wait：等推到测试分支的这个提交上，每条给出的流水线里部署 job（projects.json 的 deployJob）
-  都成功，再等 settleSeconds。每 30 秒查一次 Gitea 的提交状态，一次调用最多等 9 分钟。
-  退出码：0 部署完成；75 还在等，再调用一次；1 有部署 job 失败；
-          4 等不下去了（30 分钟没有任何进展，或者推上去 5 分钟后流水线还没出现）；2 出错。
-  “进展”是提交推上去，或者部署 job 的状态变化；在 Gitea 上重跑流水线也算。
+  都成功，再等 settleSeconds，然后看环境实际跑的是不是新版本（projects.json 的 liveVersion）。
+  在 personal-agent 开的外部会话里，先把这次等待登记给它的运行时：登记上了就退出 76，由运行时接着等，
+  有结果了给这个会话发消息；登记不上、或者带了 --here，就在这里等，每 30 秒查一次，一次调用最多 9 分钟。
+  退出码：0 部署完成；75 还在等，再调用一次；76 已经交给运行时等，停下来就行；1 有部署 job 失败；
+          4 等不下去了（部署 job 的状态 30 分钟没有变化，或者开始等 5 分钟后流水线还没出现）；
+          5 构建成功了，等了 10 分钟环境跑的还是旧版本，或者一直打不开；2 出错。
+  在 Gitea 上重跑流水线也算状态变化，计时跟着重来。
   测试分支上有更新的推送时，旧的流水线会被取消。这不算失败：打印一行
   SUPERSEDED <流水线文件> <原来的提交> -> <新的提交>，改等测试分支上包含这次提交的那个较新的提交。
+  没登记 liveVersion 的流水线看不出版本，打印一行 UNVERIFIED，按“构建成功后过了 settleSeconds”推断。
+  看不出版本的地方：重跑同一个提交又整个命中镜像缓存时，镜像的构建时间不变，会被当成旧版本（退出码 5）。
+
+look：只看一次，给运行时用。打印一行 JSON：{"state": "waiting"|"finished", "text": "…"}。
+  --since 是开始等的时间，“5 分钟还没出现”从它算起；不给就从提交时间算。
 
 凭据用 git credential fill 取，只留在本进程里，不打印、不落盘。
 测试用的环境变量：DEV_FLOW_PROJECTS（换 projects.json）、DEV_FLOW_GITEA_API（换接口地址）、
 DEV_FLOW_GITEA_ANONYMOUS=1（不带凭据）、DEV_FLOW_POLL_SECONDS、DEV_FLOW_CALL_SECONDS、
-DEV_FLOW_TOTAL_SECONDS、DEV_FLOW_START_SECONDS。
+DEV_FLOW_TOTAL_SECONDS、DEV_FLOW_START_SECONDS、DEV_FLOW_VERIFY_SECONDS。
 """
 
 import base64
@@ -29,12 +38,14 @@ import datetime
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 EXIT_DONE = 0
@@ -42,10 +53,13 @@ EXIT_FAILED = 1
 EXIT_ERROR = 2
 EXIT_NO_DEPLOY = 3
 EXIT_GIVE_UP = 4
+EXIT_STALE = 5
 EXIT_KEEP_WAITING = 75
+EXIT_HANDED_OFF = 76
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 TEST_BRANCH = "dev"
+DEV_REF = f"+refs/heads/{TEST_BRANCH}:refs/remotes/origin/{TEST_BRANCH}"
 
 
 class DeployError(Exception):
@@ -275,9 +289,14 @@ def parse_time(raw):
         return None
 
 
+def find_job(statuses, prefix):
+    """部署 job 在一个提交上的状态记录，没有时返回 None。prefix 是它的上下文前缀。"""
+    return next((s for s in statuses if (s.get("context") or "").startswith(prefix)), None)
+
+
 def summarize(statuses, prefix):
-    """部署 job 在一个提交上的 (状态, 更新时间, 链接)。prefix 是它的上下文前缀。"""
-    match = next((s for s in statuses if (s.get("context") or "").startswith(prefix)), None)
+    """部署 job 在一个提交上的 (状态, 更新时间, 链接)。"""
+    match = find_job(statuses, prefix)
     if match is None:
         return "missing", None, ""
     state = (match.get("status") or match.get("state") or "").lower()
@@ -288,115 +307,284 @@ def summarize(statuses, prefix):
 
 
 def find_successor(repo, sha, prefix, fetch):
-    """测试分支上包含 sha、又跑了这条流水线的最新提交；没有时返回 None。最多往回看 30 个。"""
+    """测试分支上包含 sha、又跑了这条流水线的提交；没有时返回 None。最多往回看 30 个。
+
+    有部署成功的就用最早成功的那个：look 每次都从头找，总追最新的话，后面的推送会把已经成功的结果顶掉。
+    """
     try:
-        git(repo, "fetch", "-q", "origin", f"+refs/heads/{TEST_BRANCH}:refs/remotes/origin/{TEST_BRANCH}")
+        git(repo, "fetch", "-q", "origin", DEV_REF)
     except DeployError:
         return None  # 多半是网络一时不通，下一轮再找。
-    newer = git(repo, "rev-list", "--ancestry-path", "--max-count=30", f"{sha}..origin/{TEST_BRANCH}")
-    for candidate in newer.split():
-        statuses = fetch(candidate)
-        if statuses and summarize(statuses, prefix)[0] != "missing":
-            return candidate
-    return None
+    newer = git(repo, "rev-list", "--ancestry-path", "--max-count=30", f"{sha}..origin/{TEST_BRANCH}").split()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        states = [summarize(statuses or [], prefix)[0] for statuses in pool.map(fetch, newer)]
+    ran = [(commit, state) for commit, state in zip(newer, states) if state != "missing"]
+    succeeded = [commit for commit, state in ran if state == "success"]
+    if succeeded:
+        return succeeded[-1]
+    return ran[0][0] if ran else None
+
+
+def open_page(url):
+    """取一个网页的正文，打不开时返回 None。用 curl：系统自带的 Python 连不上测试环境的站点（TLS 太旧，实测）。"""
+    result = subprocess.run(
+        ["curl", "-fsSL", "--compressed", "--max-time", "30", url], capture_output=True, text=True, errors="replace",
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def job_started(statuses, prefix):
+    """部署 job 是什么时候开始的，从“Successful in 5m21s”往回算；算不出来时返回 None。"""
+    match = find_job(statuses, prefix) or {}
+    ended = parse_time(match.get("updated_at"))
+    spent = re.search(r"\bin (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", match.get("description") or "")
+    if ended is None or not spent or not any(spent.groups()):
+        return None
+    hours, minutes, seconds = (int(part or 0) for part in spent.groups())
+    return ended - hours * 3600 - minutes * 60 - seconds
+
+
+class Deployment:
+    """推到测试分支的一次提交，和它触发的几条流水线。"""
+
+    def __init__(self, args, since=0.0):
+        """since 是开始等的时间：提交可能早就写好了、刚刚才推上去，只看提交时间会立刻判成“没出现”。"""
+        if len(args) < 3:
+            raise DeployError("用法：deploy.py wait|look <仓库目录> <dev 上的提交> <流水线文件>...")
+        self.repo = Path(args[0]).expanduser().resolve()
+        (scheme, host, self.owner, self.name), self.project = load_project(self.repo)
+        try:
+            self.sha = git(self.repo, "rev-parse", "--verify", "-q", f"{args[1]}^{{commit}}")
+        except DeployError:
+            # 不是在这份副本里推的，本地还没有。
+            git(self.repo, "fetch", "-q", "origin", DEV_REF)
+            self.sha = git(self.repo, "rev-parse", "--verify", f"{args[1]}^{{commit}}")
+        self.files = args[2:]
+        self.since = since
+        self.pushed_at = float(git(self.repo, "show", "-s", "--format=%ct", self.sha))
+        self.pipelines = {pipeline["file"]: pipeline for pipeline in self.project["pipelines"]}
+        self.contexts = {}
+        for label in self.files:
+            if label not in self.pipelines:
+                raise DeployError(f"{label} 不在 projects.json 的 {self.name} 流水线里")
+            text = (self.repo / label).read_text(encoding="utf-8")
+            self.contexts[label] = f"{workflow_name(text, label)} / {self.project['deployJob']} ("
+        self.api = os.environ.get("DEV_FLOW_GITEA_API") or f"{scheme}://{host}/api/v1"
+        # 凭据只发给 origin 所在的那台 Gitea。
+        same_host = urllib.parse.urlparse(self.api).hostname == host.split(":")[0]
+        self.auth = credentials(host) if same_host else None
+        self.total = env_seconds("DEV_FLOW_TOTAL_SECONDS", 1800)
+        self.start_limit = env_seconds("DEV_FLOW_START_SECONDS", 300)
+        self.verify_limit = env_seconds("DEV_FLOW_VERIFY_SECONDS", 600)
+        self.settle = float(self.project["settleSeconds"])
+        # 每条流水线在等哪个提交。被后面的推送取消后换成较新的那个。
+        self.targets = {label: self.sha for label in self.contexts}
+        self.superseded = []
+
+    def fetch(self, commit):
+        return fetch_statuses(self.api, self.owner, self.name, commit, self.auth)
+
+    def look(self):
+        """看一次。返回 (退出码, 要打印的几行, 过几秒再看)；还没有结果时退出码是 EXIT_KEEP_WAITING。"""
+        while True:
+            by_commit = {commit: self.fetch(commit) for commit in set(self.targets.values())}
+            now = time.time()
+            if None in by_commit.values():
+                # 没看到状态，说不上有没有进展，不判超时。
+                return EXIT_KEEP_WAITING, ["WAITING Gitea 暂时没有响应"], None
+            found = {k: summarize(by_commit[self.targets[k]], prefix) for k, prefix in self.contexts.items()}
+            if not self.follow_cancelled(found, now):
+                break
+        failed = {k: v for k, v in found.items() if v[0] not in ("missing", "pending", "running", "success")}
+        if failed:
+            return EXIT_FAILED, [f"FAILED {k} {state} {link}" for k, (state, _, link) in failed.items()], None
+        if all(state == "success" for state, _, _ in found.values()):
+            finished = max((updated or now) for _, updated, _ in found.values())
+            remaining = self.settle - (now - finished)
+            if remaining > 0:
+                line = f"SETTLING 部署 job 都成功了，再等 {int(remaining)} 秒让环境换上新版本"
+                return EXIT_KEEP_WAITING, [line], remaining
+            return self.verify(by_commit, finished, now)
+        waiting = [f"WAITING {'，'.join(f'{k}: {v[0]}' for k, v in found.items())}"]
+        missing = [k for k, v in found.items() if v[0] == "missing"]
+        if missing:
+            if now - max(self.pushed_at, self.since) <= self.start_limit:
+                return EXIT_KEEP_WAITING, waiting, None
+            minutes = int(self.start_limit // 60)
+            return EXIT_GIVE_UP, [f"GIVEUP {k} 等了 {minutes} 分钟还没出现部署 job" for k in missing], None
+        # 状态有变化就算有进展：主人在 Gitea 上重跑流水线时会回到 pending，计时跟着重来。
+        progress = max([self.pushed_at] + [v[1] for v in found.values() if v[1]])
+        if now - progress > self.total:
+            return EXIT_GIVE_UP, [f"GIVEUP 已经 {int(self.total // 60)} 分钟没有进展，部署还没完成"], None
+        return EXIT_KEEP_WAITING, waiting, None
+
+    def follow_cancelled(self, found, now):
+        """被取消的流水线改等较新的提交，有改动时返回 True。"""
+        moved = False
+        for label, (state, cancelled_at, link) in found.items():
+            if state != "cancelled":
+                continue
+            successor = find_successor(self.repo, self.targets[label], self.contexts[label], self.fetch)
+            if successor:
+                self.superseded.append(f"SUPERSEDED {label} {self.targets[label][:12]} -> {successor[:12]}")
+                self.targets[label] = successor
+                moved = True
+            elif now - (cancelled_at or now) <= self.start_limit:
+                # 新的流水线可能还没排上。
+                found[label] = ("pending", cancelled_at, link)
+        return moved
+
+    def verify(self, by_commit, finished, now):
+        """构建成功只说明镜像标签改好了，环境可能还没换。看它实际跑的版本，没换上就接着等。"""
+        not_live, unverified = [], []
+        for label in self.files:
+            state, detail = self.live_version(label, by_commit[self.targets[label]])
+            if state in ("old", "unreachable"):
+                not_live.append(f"{label}（{detail}）")
+            elif state == "unknown":
+                unverified.append(f"{label}（{detail}）")
+        if not_live and now - finished - self.settle <= self.verify_limit:
+            return EXIT_KEEP_WAITING, ["WAITING 构建成功了，环境还没有换上：" + "，".join(not_live)], None
+        if not_live:
+            minutes = int((self.verify_limit + self.settle) // 60)
+            return EXIT_STALE, [f"STALE {item} 构建成功 {minutes} 分钟后还没换上新版本" for item in not_live], None
+        built = time.strftime("%m-%d %H:%M", time.localtime(finished))
+        notes = [
+            f"UNVERIFIED {item} 看不出环境跑的是不是新版本，按构建成功（{built}）后过了 {int(self.settle)} 秒推断"
+            for item in unverified
+        ]
+        return EXIT_DONE, [*notes, f"DONE {self.sha[:12]} 部署完成"], None
+
+    def live_version(self, label, statuses):
+        """环境现在跑的是不是这次的版本。返回 (new|old|unknown|unreachable, 说明)。"""
+        source = self.pipelines[label].get("liveVersion")
+        if not source:
+            return "unknown", "没有能看版本的地址"
+        url = self.project["devUrls"][source["site"]] + source["path"]
+        body = open_page(url)
+        if body is None:
+            return "unreachable", f"打不开 {url}"
+        if source["kind"] == "commit":
+            match = re.search(r'data-dpl-id="([0-9a-f]{40})"', body)
+            if not match:
+                return "unknown", f"{url} 里没有提交号"
+            return self.contains(match.group(1))
+        match = re.search(r'"buildTime"\s*:\s*"([^"]+)"', body)
+        built = parse_time(re.sub(r"\.\d+", "", match.group(1))) if match else None
+        started = job_started(statuses, self.contexts[label])
+        if built is None or started is None:
+            return "unknown", f"{url} 或流水线里没有构建时间"
+        shown = time.strftime("%H:%M", time.localtime(built))
+        return ("new" if built >= started else "old"), f"现在的镜像是 {shown} 构建的"
+
+    def contains(self, live):
+        """环境跑的提交 live 里有没有这次的提交。"""
+        shown = f"现在是 {live[:12]}"
+        if live == self.sha:
+            return "new", shown
+        for attempt in range(2):
+            result = subprocess.run(
+                ["git", "-C", str(self.repo), "merge-base", "--is-ancestor", self.sha, live], capture_output=True,
+            )
+            if result.returncode in (0, 1):
+                return ("new" if result.returncode == 0 else "old"), shown
+            if attempt == 0:
+                # 本地还没有这个提交，多半是别人后来推的。
+                subprocess.run(["git", "-C", str(self.repo), "fetch", "-q", "origin", DEV_REF], capture_output=True)
+        return "unknown", f"{shown}，本地没有这个提交"
+
+
+def control_socket():
+    """personal-agent 的指令套接字。它在外部会话的环境变量里只给了事件文件：.data/external/events/<名字>.jsonl。"""
+    events = os.environ.get("PA_EXTERNAL_EVENTS")
+    parents = Path(events).parents if events else []
+    return str(parents[2] / "control.sock") if len(parents) > 2 else None
+
+
+def hand_off(deployment):
+    """把这次等待登记给运行时。返回 (登记上了没有, 说明)。"""
+    session, path = os.environ.get("PA_EXTERNAL_SESSION"), control_socket()
+    if not session or not path:
+        return False, "不在 personal-agent 开的外部会话里"
+    request = {
+        "id": 1,
+        "name": "external.wait",
+        "params": {
+            "session": session,
+            "check": "deploy-wait",
+            "args": [str(deployment.repo), deployment.sha, *deployment.files, "--since", str(int(deployment.since))],
+            "label": f"{deployment.name} 部署到测试环境",
+        },
+    }
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(10)
+            client.connect(path)
+            client.sendall((json.dumps(request) + "\n").encode("utf-8"))
+            reply = json.loads(client.makefile("r", encoding="utf-8").readline())
+        result = reply.get("result") if reply.get("ok") else {"ok": False, "text": reply.get("error")}
+        return bool(result.get("ok")), str(result.get("text") or "")
+    except socket.timeout:
+        return False, "运行时 10 秒没有应答，也可能已经登记上了：之后要是又收到同一个部署的结果，不用重做"
+    except (OSError, ValueError, AttributeError) as error:
+        return False, f"运行时没有应答：{error}"
 
 
 def cmd_wait(args):
-    if len(args) < 3:
-        raise DeployError("用法：deploy.py wait <仓库目录> <dev 上的提交> <流水线文件>...")
-    repo = Path(args[0]).expanduser().resolve()
-    sha_input, files = args[1], args[2:]
-    (scheme, host, owner, name), project = load_project(repo)
-    sha = git(repo, "rev-parse", f"{sha_input}^{{commit}}")
-    pushed_at = float(git(repo, "show", "-s", "--format=%ct", sha))
-    known = {pipeline["file"] for pipeline in project["pipelines"]}
-    contexts = {}
-    for label in files:
-        if label not in known:
-            raise DeployError(f"{label} 不在 projects.json 的 {name} 流水线里")
-        text = (repo / label).read_text(encoding="utf-8")
-        contexts[label] = f"{workflow_name(text, label)} / {project['deployJob']} ("
-
-    api = os.environ.get("DEV_FLOW_GITEA_API") or f"{scheme}://{host}/api/v1"
-    # 凭据只发给 origin 所在的那台 Gitea。
-    auth = credentials(host) if urllib.parse.urlparse(api).hostname == host.split(":")[0] else None
+    here = "--here" in args
+    deployment = Deployment([arg for arg in args if arg != "--here"], since=time.time())
+    if not here:
+        handed, text = hand_off(deployment)
+        if handed:
+            print(f"HANDED_OFF {text}")
+            return EXIT_HANDED_OFF
+        print(f"LOCAL 没有交给运行时等（{text}），在这里等", flush=True)
     poll = env_seconds("DEV_FLOW_POLL_SECONDS", 30)
     budget = env_seconds("DEV_FLOW_CALL_SECONDS", 540)
-    total = env_seconds("DEV_FLOW_TOTAL_SECONDS", 1800)
-    start_limit = env_seconds("DEV_FLOW_START_SECONDS", 300)
-    settle = float(project["settleSeconds"])
     began = time.time()
-    last_line = None
-    last_progress = pushed_at
-
-    def fetch(commit):
-        return fetch_statuses(api, owner, name, commit, auth)
-
-    # 每条流水线在等哪个提交。被后面的推送取消后换成较新的那个。
-    targets = {label: sha for label in contexts}
+    last_lines, printed = None, 0
     while True:
-        by_commit = {commit: fetch(commit) for commit in set(targets.values())}
-        moment = time.time()
-        if None in by_commit.values():
-            line = "WAITING Gitea 暂时没有响应"
-        else:
-            found = {k: summarize(by_commit[targets[k]], prefix) for k, prefix in contexts.items()}
-            moved = False
-            for label, (state, cancelled_at, link) in found.items():
-                if state != "cancelled":
-                    continue
-                successor = find_successor(repo, targets[label], contexts[label], fetch)
-                if successor:
-                    print(f"SUPERSEDED {label} {targets[label][:12]} -> {successor[:12]}", flush=True)
-                    targets[label] = successor
-                    moved = True
-                elif moment - (cancelled_at or moment) <= start_limit:
-                    # 新的流水线可能还没排上。
-                    found[label] = ("pending", cancelled_at, link)
-            if moved:
-                continue
-            failed = {k: v for k, v in found.items() if v[0] not in ("missing", "pending", "running", "success")}
-            if failed:
-                for label, (state, _, link) in failed.items():
-                    print(f"FAILED {label} {state} {link}")
-                return EXIT_FAILED
-            if all(state == "success" for state, _, _ in found.values()):
-                finished = max((updated or moment) for _, updated, _ in found.values())
-                remaining = settle - (moment - finished)
-                left = budget - (moment - began)
-                if remaining > 0:
-                    pause = min(remaining, max(left, 0))
-                    print(f"SETTLING 部署 job 都成功了，再等 {int(remaining)} 秒让环境换上新版本", flush=True)
-                    time.sleep(pause)
-                    if pause < remaining:
-                        print("WAITING 还在等环境换版本，再调用一次")
-                        return EXIT_KEEP_WAITING
-                print(f"DONE {sha[:12]} 部署完成")
-                return EXIT_DONE
-            missing = [k for k, v in found.items() if v[0] == "missing"]
-            if missing and moment - pushed_at > start_limit:
-                for label in missing:
-                    print(f"GIVEUP {label} 推上去 {int(start_limit // 60)} 分钟后还没出现部署 job")
-                return EXIT_GIVE_UP
-            # 状态有变化就算有进展：主人在 Gitea 上重跑流水线时会回到 pending，计时跟着重来。
-            last_progress = max([pushed_at] + [v[1] for v in found.values() if v[1]])
-            line = "WAITING " + "，".join(f"{k}: {v[0]}" for k, v in found.items())
-        if moment - last_progress > total:
-            print(f"GIVEUP 已经 {int(total // 60)} 分钟没有进展，部署还没完成")
-            return EXIT_GIVE_UP
-        if line != last_line:
+        code, lines, delay = deployment.look()
+        for line in deployment.superseded[printed:]:
             print(line, flush=True)
-            last_line = line
-        if moment - began + poll > budget:
+        printed = len(deployment.superseded)
+        if lines != last_lines:
+            print("\n".join(lines), flush=True)
+            last_lines = lines
+        if code != EXIT_KEEP_WAITING:
+            return code
+        left = budget - (time.time() - began)
+        pause = poll if delay is None else delay
+        if pause > left:
+            print("WAITING 还没等到，再调用一次")
             return EXIT_KEEP_WAITING
-        time.sleep(poll)
+        time.sleep(pause)
+
+
+def cmd_look(args):
+    rest, since = list(args), 0.0
+    if "--since" in rest:
+        index = rest.index("--since")
+        try:
+            since = float(rest[index + 1])
+        except (IndexError, ValueError):
+            raise DeployError("--since 后面要跟时间戳（秒）")
+        del rest[index : index + 2]
+    deployment = Deployment(rest, since)
+    code, lines, _ = deployment.look()
+    waiting = code == EXIT_KEEP_WAITING
+    text = "\n".join([*deployment.superseded, *lines])
+    if not waiting:
+        text += f"\n\n（和 deploy.py wait 退出码 {code} 是同一个意思，照它往下做。）"
+    print(json.dumps({"state": "waiting" if waiting else "finished", "text": text}, ensure_ascii=False))
+    return EXIT_DONE
 
 
 def main(argv):
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
         print(__doc__.strip())
         return EXIT_DONE if len(argv) >= 2 else EXIT_ERROR
-    commands = {"needs": cmd_needs, "wait": cmd_wait}
+    commands = {"needs": cmd_needs, "wait": cmd_wait, "look": cmd_look}
     command = commands.get(argv[1])
     if command is None:
         print(f"未知子命令：{argv[1]}\n\n{__doc__.strip()}", file=sys.stderr)

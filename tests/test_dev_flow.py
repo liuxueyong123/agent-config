@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import threading
@@ -150,7 +151,9 @@ class DeployTestBase(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         projects = self.root / "projects.json"
         projects.write_text(json.dumps(PROJECTS))
-        self.env = {**os.environ, "DEV_FLOW_PROJECTS": str(projects)}
+        # 测试常在外部会话里跑：不去掉这几个，会把假的等待登记给主人正在用的运行时。
+        inherited = {k: v for k, v in os.environ.items() if not k.startswith("PA_EXTERNAL_")}
+        self.env = {**inherited, "DEV_FLOW_PROJECTS": str(projects)}
 
     def git(self, *args):
         result = run(["git", "-C", str(self.repo), *args])
@@ -222,7 +225,7 @@ class NeedsDeployTests(DeployTestBase):
 
 
 class FakeGitea:
-    """按请求次数依次返回预设的提交状态；最后一个响应会一直重复。给的是字典时按提交返回，没列出的提交没有状态。"""
+    """按请求次数依次返回预设的提交状态，None 是一次 502；最后一个响应会一直重复。给的是字典时按提交返回，没列出的提交没有状态。"""
 
     def __init__(self, responses):
         self.responses = responses
@@ -237,7 +240,7 @@ class FakeGitea:
                 else:
                     statuses = fake.responses[min(len(fake.paths), len(fake.responses)) - 1]
                 body = json.dumps({"statuses": statuses}).encode()
-                self.send_response(200)
+                self.send_response(502 if statuses is None else 200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(body)
@@ -327,6 +330,8 @@ class WaitDeployTests(DeployTestBase):
         sha = self.commit("apps/agent-server/a.ts")
         newer = self.commit("apps/agent-server/b.ts")
         docs_only = self.commit("README.md")
+        # 更新的推送又在构建了，不能把已经成功的结果顶掉。
+        latest = self.commit("apps/agent-server/c.ts")
         env = self.serve_dev()
         result, _, fake, _ = self.wait({
             sha: [
@@ -334,6 +339,7 @@ class WaitDeployTests(DeployTestBase):
                 status(FRONTEND_JOB, "success", 60),
             ],
             newer: [status(AGENT_JOB, "success", 60)],
+            latest: [status(AGENT_JOB, "pending")],
         }, sha=sha, **env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"SUPERSEDED .gitea/workflows/agent.yml {sha[:12]} -> {newer[:12]}", result.stdout)
@@ -370,11 +376,144 @@ class WaitDeployTests(DeployTestBase):
         result, _, _, _ = self.wait([stuck], DEV_FLOW_TOTAL_SECONDS="3")
         self.assertEqual(result.returncode, 4)
 
+    def test_one_failed_request_is_not_a_timeout(self):
+        # 提交早就过了总时限，只是这一次 Gitea 没应答。
+        result, _, _, _ = self.wait([None, *self.built()], DEV_FLOW_TOTAL_SECONDS="0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("WAITING Gitea 暂时没有响应", result.stdout)
+
     def test_rerun_counts_as_progress(self):
         # 主人在 Gitea 上重跑后状态刚变回 pending，即使提交是很久以前推的，也接着等。
         rerun = [status(AGENT_JOB, "pending", 0), status(FRONTEND_JOB, "success", 0)]
         result, _, _, _ = self.wait([rerun], DEV_FLOW_TOTAL_SECONDS="3", DEV_FLOW_CALL_SECONDS="0.3")
         self.assertEqual(result.returncode, 75)
+
+    def serve_versions(self, live_commits, build_times):
+        """假的测试环境：每次访问依次返回一个版本，None 是打不开；最后一个一直重复。返回要加的环境变量。"""
+        hits = {"/app": 0, "/ready": 0}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                values = live_commits if self.path == "/app" else build_times
+                value = values[min(hits[self.path], len(values) - 1)]
+                hits[self.path] += 1
+                body = f'<html data-dpl-id="{value}">' if self.path == "/app" else json.dumps({"buildTime": value})
+                self.send_response(503 if value is None else 200)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        project = json.loads(json.dumps(PROJECTS["demo-app"]))
+        project["devUrls"] = {"site": f"http://127.0.0.1:{server.server_address[1]}"}
+        project["pipelines"][0]["liveVersion"] = {"kind": "buildTime", "site": "site", "path": "/ready"}
+        project["pipelines"][1]["liveVersion"] = {"kind": "commit", "site": "site", "path": "/app"}
+        path = self.root / "projects-live.json"
+        path.write_text(json.dumps({"demo-app": project}))
+        return {"DEV_FLOW_PROJECTS": str(path)}
+
+    def built(self, seconds_ago=60):
+        return [[
+            {**status(AGENT_JOB, "success", seconds_ago), "description": "Successful in 1m30s"},
+            status(FRONTEND_JOB, "success", seconds_ago),
+        ]]
+
+    @staticmethod
+    def utc(seconds_ago):
+        return time.strftime("%Y-%m-%dT%H:%M:%S.123Z", time.gmtime(time.time() - seconds_ago))
+
+    def test_keeps_waiting_until_the_environment_runs_the_new_version(self):
+        old = self.git("rev-parse", "HEAD")
+        sha = self.commit("apps/agent-server/a.ts")
+        # 前端第三次才换上；agent-server 的镜像在流水线开始之后构建，一开始就是新的。
+        env = self.serve_versions([old, old, sha], [self.utc(100)])
+        result, _, _, _ = self.wait(self.built(), sha=sha, **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"WAITING 构建成功了，环境还没有换上：.gitea/workflows/frontend.yml（现在是 {old[:12]}）", result.stdout)
+        self.assertNotIn("UNVERIFIED", result.stdout)
+
+    def test_environment_running_a_later_commit_counts_as_new(self):
+        sha = self.commit("apps/agent-server/a.ts")
+        later = self.commit("apps/frontend/b.tsx")
+        result, _, _, _ = self.wait(self.built(), sha=sha, **self.serve_versions([later], [self.utc(100)]))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_reports_an_environment_that_never_gets_the_new_version(self):
+        sha = self.commit("apps/agent-server/a.ts")
+        for build_time, detail in ((self.utc(3600), "现在的镜像是"), (None, "打不开 http://127.0.0.1")):
+            env = self.serve_versions([sha], [build_time])
+            result, _, _, _ = self.wait(self.built(), sha=sha, DEV_FLOW_VERIFY_SECONDS="10", **env)
+            self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+            self.assertIn(f"STALE .gitea/workflows/agent.yml（{detail}", result.stdout)
+
+    def test_unverifiable_version_is_said_out_loud(self):
+        result, _, _, _ = self.wait(self.built())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("UNVERIFIED .gitea/workflows/agent.yml", result.stdout)
+
+    def serve_control(self, reply):
+        """假的运行时：收一条指令，回 reply。返回它给外部会话的事件文件路径和收到的指令。"""
+        # macOS 的套接字路径最长 104 个字符，临时目录太深。
+        folder = tempfile.TemporaryDirectory(prefix="df-", dir="/tmp")
+        self.addCleanup(folder.cleanup)
+        events, received = f"{folder.name}/external/events/demo.jsonl", []
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(f"{folder.name}/control.sock")
+        server.listen(1)
+        self.addCleanup(server.close)
+
+        def serve():
+            client, _ = server.accept()
+            with client:
+                received.append(json.loads(client.makefile("r").readline()))
+                client.sendall((json.dumps({"id": 1, **reply}) + "\n").encode())
+
+        threading.Thread(target=serve, daemon=True).start()
+        return events, received
+
+    def test_hands_the_wait_to_the_runtime_inside_an_external_session(self):
+        events, received = self.serve_control({"ok": True, "result": {"ok": True, "text": "已登记"}})
+        result, _, fake, sha = self.wait([[]], PA_EXTERNAL_SESSION="demo", PA_EXTERNAL_EVENTS=events)
+        self.assertEqual(result.returncode, 76, result.stdout + result.stderr)
+        self.assertEqual(fake.paths, [])
+        self.assertEqual(received[0]["name"], "external.wait")
+        self.assertEqual(received[0]["params"]["session"], "demo")
+        *look_args, since = received[0]["params"]["args"][1:]
+        self.assertEqual(look_args, [sha, ".gitea/workflows/agent.yml", ".gitea/workflows/frontend.yml", "--since"])
+        self.assertAlmostEqual(float(since), time.time(), delta=30)
+
+    def test_waits_locally_when_the_runtime_does_not_take_it(self):
+        # 旧版本的运行时不认识这条指令；没在跑时套接字连不上。
+        old_runtime, _ = self.serve_control({"ok": False, "error": "没有这个指令"})
+        for events in (old_runtime, "/tmp/df-no-such/external/events/demo.jsonl"):
+            result, _, _, _ = self.wait(self.built(), PA_EXTERNAL_SESSION="demo", PA_EXTERNAL_EVENTS=events)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("LOCAL 没有交给运行时等", result.stdout)
+
+    def test_look_answers_once_with_json(self):
+        sha = self.commit("apps/agent-server/a.ts")
+        for responses, extra, state, text in (
+            ([[status(AGENT_JOB, "pending")]], [], "waiting", "WAITING"),
+            (self.built(), [], "finished", "退出码 0"),
+            ([[]], [], "finished", "退出码 4"),
+            # 提交是早就写好的，刚刚才推上去。
+            ([[]], ["--since", str(time.time() + 60)], "waiting", "WAITING"),
+        ):
+            fake = FakeGitea(responses)
+            self.addCleanup(fake.close)
+            env = {
+                **self.env, "DEV_FLOW_GITEA_API": fake.api, "DEV_FLOW_GITEA_ANONYMOUS": "1", "DEV_FLOW_START_SECONDS": "0",
+            }
+            result = self.deploy("look", str(self.repo), sha, ".gitea/workflows/agent.yml", *extra, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            answer = json.loads(result.stdout)
+            self.assertEqual(answer["state"], state)
+            self.assertIn(text, answer["text"])
 
 
 class LaneRunTests(unittest.TestCase):
