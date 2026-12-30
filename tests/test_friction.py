@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import subprocess
@@ -103,6 +104,24 @@ class ReportTests(FrictionTestBase):
         report = self.friction("report", "--flow", f"/docs/dev-flow/{FLOW}/")
         self.assertIn("| 会话 | 2 |", report)
         self.assertIn("| Bash | boom error | 2 | 2 |", report)
+
+    def test_notes_read_new_and_old_flow_folders_and_open_reusables(self):
+        written = datetime.datetime(2026, 12, 27, 12).timestamp()
+        for folder, text in (("items", "新流程卡在登录"), ("dev-flow", "老流程卡在部署")):
+            path = self.root / folder / FLOW / "friction.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(text)
+            os.utime(path, (written, written))
+        (self.root / "items" / FLOW / "followups.md").write_text(
+            "## 上线后\n\n- [ ] 看失败率\n\n## 沉淀\n\n- [ ] 挪走 lib.mjs\n- [x] 已经挪走的\n\n## 其他\n\n- [ ] 别的事\n"
+        )
+        folders = f"{self.root / 'items'}:{self.root / 'dev-flow'}:{self.root / 'missing'}"
+        result = self.run_script("friction.py", "notes", "--until", "2026-12-28", FRICTION_FLOWS=folders)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in ("新流程卡在登录", "老流程卡在部署", "- [ ] 挪走 lib.mjs"):
+            self.assertIn(text, result.stdout)
+        for text in ("看失败率", "已经挪走的", "别的事"):
+            self.assertNotIn(text, result.stdout)
 
     def test_secrets_never_reach_the_output(self):
         secrets = ["sk-abcdefghij0123456789", "hunter2hunter2", "s3cretpass"]

@@ -36,7 +36,8 @@ READABLE = [
     AGENT_CONFIG,
     Path("~/Documents/swim/personal-agent/AGENTS.md").expanduser(),
     Path("~/Documents/swim/personal-agent/agents/assistant/skills").expanduser(),
-    Path("~/Documents/docs/dev-flow").expanduser(),
+    Path("~/Documents/docs/items").expanduser(),
+    Path("~/Documents/docs/dev-flow").expanduser(),  # 还没搬进 items/ 的老流程
     Path("~/Documents/agent-projects").expanduser(),
     REPORTS,
 ]

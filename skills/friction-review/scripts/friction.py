@@ -10,9 +10,9 @@
       列出命令或输出里含这段文字的具体几次：时间、哪个会话、用时、命令的开头、输出里那段文字的附近。
       --errors 只看出错的。
   friction.py notes [--days 7] [--until …]
-      列出这段时间里各个开发流程交接时写的 friction.md。
+      列出这段时间里各个开发流程交接时写的 friction.md，和各事项 followups.md 里还没了结的“沉淀”（不看时间）。
 
-环境变量（测试用）：FRICTION_PROJECTS（会话记录的目录）、FRICTION_FLOWS（流程目录的上级）。
+环境变量（测试用）：FRICTION_PROJECTS（会话记录的目录）、FRICTION_FLOWS（事项目录的上级，几个用冒号隔开）。
 
 口径：耗时是命令从发出到返回，含等审批和并行，只能看量级；放到后台跑的不算慢命令。
 “会话”是一份记录文件，子 agent 单独算一份。输出里的密钥、令牌会抹掉。
@@ -29,7 +29,11 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 PROJECTS = Path(os.environ.get("FRICTION_PROJECTS") or "~/.claude/projects").expanduser()
-FLOWS = Path(os.environ.get("FRICTION_FLOWS") or "~/Documents/docs/dev-flow").expanduser()
+# 新的在 items/ 下，还没搬过去的老流程在 dev-flow/ 下（personal-agent 第 9t 阶段）。
+FLOWS = [
+    Path(folder).expanduser()
+    for folder in (os.environ.get("FRICTION_FLOWS") or "~/Documents/docs/items:~/Documents/docs/dev-flow").split(":")
+]
 SLOW_SECONDS = 30
 OUTPUT_CHARS = 700
 
@@ -420,13 +424,33 @@ def cmd_show(args):
     return 0
 
 
+def in_flows(name):
+    return sorted(path for folder in FLOWS for path in folder.glob(f"*/{name}"))
+
+
+def unsettled_reusables(text):
+    """followups.md 的“沉淀”一节里还没勾掉的。"""
+    section, found = "", []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+        elif section == "沉淀" and line.startswith("- [ ] "):
+            found.append(line)
+    return found
+
+
 def cmd_notes(args):
     start, end = window(args)
-    found = [p for p in FLOWS.glob("*/friction.md") if start.timestamp() <= p.stat().st_mtime < end.timestamp()]
+    found = [p for p in in_flows("friction.md") if start.timestamp() <= p.stat().st_mtime < end.timestamp()]
     if not found:
         print("这段时间没有流程写过 friction.md。")
-    for path in sorted(found):
+    for path in found:
         print(f"# {path}\n\n{redact(path.read_text(encoding='utf-8')).strip()}\n")
+    for path in in_flows("followups.md"):
+        lines = unsettled_reusables(path.read_text(encoding="utf-8", errors="replace"))
+        if lines:
+            entries = redact("\n".join(lines))
+            print(f"# 沉淀，还没了结：{path}\n\n{entries}\n")
     return 0
 
 
