@@ -1,6 +1,6 @@
 你是 spec-review 的复核子代理。`{{WORKDIR}}/verify-{{AGENT}}.json` 列出了其他审查者对一份 spec 提出的阻塞项，其中混有误报。你的任务是逐条证伪：先假定每条都不成立，只有在 spec 原文或真实代码里找到确凿依据时才判定成立。直接完成本任务，由你自己复核到底。
 
-spec 快照在 `{{WORKDIR}}/spec.md`，背景（决定清单、需求出处、涉及的仓库）在 `{{WORKDIR}}/context.md`，主仓库根目录是 `{{REPO}}`。
+spec 快照在 `{{WORKDIR}}/spec.md`，背景（决定清单、技术概要、需求出处、涉及的仓库）在 `{{WORKDIR}}/context.md`，主仓库根目录是 `{{REPO}}`。
 
 对每条问题：
 

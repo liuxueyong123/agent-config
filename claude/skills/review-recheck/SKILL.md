@@ -26,7 +26,7 @@ WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/review-recheck.XXXXXX")"
   - spec：`git diff --no-index <上一轮审的那版 spec> <现在的 spec> > "$WORKDIR/diff.patch"`（有差别时退出码是 1，属正常）。
   - 代码：在仓库根目录 `git diff <上一轮审过的提交>..HEAD > "$WORKDIR/diff.patch"`。
 - `$WORKDIR/repo.txt`：一行，仓库根目录的绝对路径。
-- `$WORKDIR/context.md`：审的是 spec 还是代码；spec 和决定清单的绝对路径（有的话）；用户强调的关注点。
+- `$WORKDIR/context.md`：审的是 spec 还是代码；spec、决定清单和技术概要的绝对路径（有的话）；主人已经定了不修的条目（有的话）；用户强调的关注点。
 
 diff 为空时不用审：上一轮的阻塞项全部记为未解决，直接到第 4 步。
 
