@@ -2,7 +2,7 @@
 
 推功能分支，把还没部署的提交 cherry-pick 到测试分支 `dev` 并推送，等部署完成。主人启动开发流程时就同意了这些推送；推送只在这个阶段做。
 
-**前提**：仓库表里自己那一行的阶段是 `review`（2026-12-28 之前开始编码的流程是 `build`），`stages/review.md` 第 5 步判过要部署。e2e 退回修复由 `stages/fix.md`、验收修改由 `stages/change.md` 进到这里，那时阶段是 `fix`。
+**前提**：仓库表里自己那一行的阶段是 `review`（2026-12-28 之前开始编码的流程是 `build`），`stages/review.md` 第 6 步判过要部署。e2e 退回修复由 `stages/fix.md`、验收修改由 `stages/change.md` 进到这里，那时阶段是 `fix`。
 
 ## 步骤
 

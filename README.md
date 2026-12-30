@@ -16,7 +16,7 @@
 - `skills/friction-review/`：从本机的 Claude 会话记录里找反复卡住的地方，每周出一份最多 5 条的改进清单。`scripts/friction.py` 统计慢命令、报错、临时脚本等，和前一周并排；`scripts/weekly.py` 把统计交给一个只读的 Claude 分析，清单存到 `~/Documents/docs/复盘/摩擦清单/`。每周一由 personal-agent 的定时任务 `friction-review` 运行；`dev-flow-stage` 的交接阶段用同一个脚本回答“哪里卡住了”。
 - `skills/meegle-create/`：在飞书项目的 deevid 空间建缺陷单、需求单：字段默认值（取自以往的单子）、`field_value` 的字符串格式、先 `--dry-run` 给用户确认再建。个人助理在 personal-agent 的 `agents/assistant/skills/meegle-create/` 有一份照运行时改写的副本，改的时候两边一起改。
 - `skills/deevid-test-account/`：用 Deevid 测试账号登录测试环境。每个账号对应 ego 里一个同名 profile，`scripts/account.py` 列清单、打开页面、没登录时自动登录并查套餐和积分，`set-group`、`restore-group` 通过测试环境的管理接口切换和恢复账号的实验分组；`scripts/e2e.mjs` 是 e2e 共用的浏览器函数（点击、截图、调接口、画布、对话、等生成）。账号清单在本机的 `~/.config/deevid-e2e/accounts.json`，密码在钥匙串（服务名 `deevid-e2e`，账户名是账号 id，管理密钥是 `admin-key`），都不进仓库；换电脑时要重新建 profile、清单和钥匙串条目。
-- `claude/skills/spec-review/`：Claude Code 专有的 spec 审查 skill。从“完整和一致”“能不能照着实现”两个视角审一份 spec，复核阻塞项后输出清单；默认单模型，跨模型档加 pi、agy（agy 用 high 档、pi 用最高思考强度）。通过 `cross-review` 的 `lane.sh run` 调用 pi、agy。
+- `claude/skills/spec-review/`：Claude Code 专有的 spec 审查 skill。从“完整和一致”“能不能照着实现”两个视角审一份 spec，复核阻塞项后输出清单；默认单模型，跨模型档加 pi、agy，模型和思考强度用 `lane.sh` 的默认值，单个 lane 最多等 15 分钟。通过 `cross-review` 的 `lane.sh run` 调用 pi、agy。
 - `claude/skills/review-recheck/`：Claude Code 专有的复核轮 skill，spec 和代码通用：只判断上一轮阻塞项解决没有，只在这一轮的修改里找新问题，输出这一轮的阻塞数。
 - `claude/skills/cross-review/`：Claude Code 专有的跨模型代码 review skill。由 Claude Code 编排，并行启动 Claude 子代理和 `pi`、`agy` 非交互进程，按上面两个审查 skill 审查改动，交叉复核后输出需要修复的问题清单。pi、agy 开跑前先测连通，不通的记为缺失，用其余结果继续。依赖 Claude Code 的 Agent 工具，以及同级安装的 `quick-review` 提供的 diff 收集脚本和审查模板。只在显式调用或明确要求跨模型、多模型 review 时触发。
 - `pi/APPEND_SYSTEM.md`：Pi 专有的系统提示追加段，通过 `~/.pi/agent/APPEND_SYSTEM.md` 加载，用于补充过程播报等行为约束。

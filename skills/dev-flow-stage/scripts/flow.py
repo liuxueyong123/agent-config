@@ -34,6 +34,7 @@ FLOW_TEMPLATE = """# 开发流程：{topic}
 
 - 启动：{date}
 - 需求来源：{source}
+- 档：标准
 - spec：—
 - 阶段：discuss
 - 停在：—

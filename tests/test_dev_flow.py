@@ -79,7 +79,7 @@ class FlowRoundTests(unittest.TestCase):
 
     def test_init_writes_state_file_and_refuses_to_overwrite(self):
         text = (self.flow / "flow.md").read_text()
-        for field in ["- 启动：", "- 需求来源：https://example.com/1", "- spec：—", "- 阶段：discuss", "- 停在：—", "| 仓库 |", "## 记录"]:
+        for field in ["- 启动：", "- 需求来源：https://example.com/1", "- 档：标准", "- spec：—", "- 阶段：discuss", "- 停在：—", "| 仓库 |", "## 记录"]:
             self.assertIn(field, text)
         for name in ["discuss", "spec-review", "code-review", "e2e"]:
             self.assertTrue((self.flow / name).is_dir())
