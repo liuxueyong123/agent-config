@@ -35,6 +35,7 @@ class FakeAdminApi:
             ("USER_TEST", "u-free@example.com"): "a",
             ("VISITOR_TEST", "v-free@example.com"): "a",
         }
+        self.created = []  # 收到的新建实验请求
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -53,8 +54,9 @@ class FakeAdminApi:
                     return self.reply(None, 401)
                 if parts.path == "/admin/ab-tests":
                     options = [{"variant": item, "weight": 1} for item in "abc"]
+                    existing = [{"id": str(i), "name": name, "variants": options} for i, name in enumerate(api.TESTS)]
                     return self.reply(
-                        [{"id": str(i), "name": name, "variants": options} for i, name in enumerate(api.TESTS)]
+                        existing + [{"id": str(100 + i), **body} for i, body in enumerate(api.created)]
                     )
                 if parts.path == "/admin/ab-test/subject-by-email":
                     return self.reply({"userId": f"u-{query['email']}", "visitorId": None})
@@ -73,6 +75,9 @@ class FakeAdminApi:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/admin/ab-test/create":
+                    api.created.append(body)
+                    return self.reply(None)
                 key = (body["abTestName"], body.get("userId") or body.get("visitorId"))
                 if key not in api.assigned:
                     return self.reply(None, 404)
@@ -206,6 +211,53 @@ class DeevidAccountTest(unittest.TestCase):
                 self.assertNotEqual(done.returncode, 0)
                 self.assertEqual(set(self.api.assigned.values()), {"a"})
         self.assertNotIn("changedGroups", self.run_groups("list").stdout)
+
+    def create(self, name, *variants, default=()):
+        options = [part for item in variants for part in ("--variant", item)]
+        return self.run_groups("create-experiment", name, *options, *default, "--description", "新首页")
+
+    def test_new_experiment_puts_everyone_in_the_first_group(self):
+        self.api = FakeAdminApi(self)
+        done = self.create("NEW_TEST", "a", "b")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            self.api.created,
+            [
+                {
+                    "name": "NEW_TEST",
+                    "description": "新首页",
+                    "variants": [{"variant": "a", "weight": 100}, {"variant": "b", "weight": 0}],
+                    "defaultVariant": "a",
+                }
+            ],
+        )
+        result = json.loads(done.stdout)
+        self.assertTrue(result["created"])
+        self.assertEqual(result["variants"], {"a": 100, "b": 0})
+
+    def test_explicit_weights_and_default_group_are_sent_as_given(self):
+        self.api = FakeAdminApi(self)
+        done = self.create("NEW_TEST", "a=30", "b=70", default=("--default", "b"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        [sent] = self.api.created
+        self.assertEqual(sent["variants"], [{"variant": "a", "weight": 30}, {"variant": "b", "weight": 70}])
+        self.assertEqual(sent["defaultVariant"], "b")
+
+    def test_existing_experiment_is_shown_and_left_alone(self):
+        self.api = FakeAdminApi(self)
+        done = self.create("USER_TEST", "a", "b")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.api.created, [])
+        result = json.loads(done.stdout)
+        self.assertFalse(result["created"])
+        self.assertEqual(result["variants"], {"a": 1, "b": 1, "c": 1})
+
+    def test_bad_weights_are_refused_before_creating(self):
+        self.api = FakeAdminApi(self)
+        for variants in (("a=50", "b=40"), ("a=100", "b"), ("a=150", "b=-50"), ("a=100", "a=0")):
+            with self.subTest(variants=variants):
+                self.assertNotEqual(self.create("NEW_TEST", *variants).returncode, 0)
+                self.assertEqual(self.api.created, [])
 
     def test_unknown_account_lists_the_known_ones(self):
         done = self.open("vip")

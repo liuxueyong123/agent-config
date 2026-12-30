@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Deevid 测试账号：列清单，用账号对应的 ego profile 打开页面并自动登录，切换实验分组。
+"""Deevid 测试账号：列清单，用账号对应的 ego profile 打开页面并自动登录，切换实验分组，新建实验。
 
 account.py list
 account.py open <账号 id> --space <task space 名> [--url 地址] [--ab 实验名]...
 account.py set-group <账号 id> --ab 实验名=组名 [--ab 实验名=组名]...
 account.py restore-group <账号 id>
+account.py create-experiment <实验名> --variant 组名[=比例]... [--default 组名] --description <哪个需求>
 """
 
 import argparse
@@ -167,11 +168,19 @@ def call(path, query=None, body=None, headers=None):
     return data["data"] if isinstance(data, dict) and "data" in data else data
 
 
+def admin_auth():
+    return {"Authorization": f"Bearer {admin_key()}"}
+
+
+def conditions_of(test):
+    return {key: test[key] for key in CONDITIONS if test.get(key)}
+
+
 class Groups:
     """一个账号在各个实验里的分组。按账号分组和按访客分组的实验都查。"""
 
     def __init__(self, args, account):
-        self.auth = {"Authorization": f"Bearer {admin_key()}"}
+        self.auth = admin_auth()
         self.subjects = {}
         if account.get("email"):
             user = call("/admin/ab-test/subject-by-email", {"email": account["email"]}, headers=self.auth)
@@ -209,7 +218,7 @@ class Groups:
         return {
             int(test["id"]): {
                 "variants": [item["variant"] for item in test["variants"]],
-                "conditions": {key: test[key] for key in CONDITIONS if test.get(key)},
+                "conditions": conditions_of(test),
             }
             for test in call("/admin/ab-tests", headers=self.auth)
         }
@@ -272,6 +281,70 @@ def restore_group(args):
                 if not state["originals"].get(key):
                     state["originals"].pop(key, None)
     show({"id": account["id"], "ok": True, "restored": originals})
+    return 0
+
+
+# ---- 新建实验：只建没有的，已有的实验一律不改 ----
+
+
+def parse_variants(items):
+    """都不写比例时，第一组（对照组）100，其余 0。返回 {组名: 比例}。"""
+    pairs = [item.partition("=") for item in items]
+    names = [name for name, _, _ in pairs]
+    if len(names) < 2 or len(set(names)) != len(names):
+        raise SystemExit("至少写两组，组名不能重复")
+    if any(not name or name != name.strip() or len(name) > 32 for name in names):
+        raise SystemExit("组名不能为空、首尾不能有空格，最长 32 个字符")
+    if not any(sign for _, sign, _ in pairs):
+        return {name: 0 if index else 100 for index, name in enumerate(names)}
+    if not all(weight.isascii() and weight.isdecimal() for _, _, weight in pairs):
+        raise SystemExit("比例要么全写、要么全不写，写成 组名=整数")
+    weights = {name: int(weight) for name, _, weight in pairs}
+    if sum(weights.values()) != 100:
+        raise SystemExit(f"各组比例加起来是 {sum(weights.values())}，要等于 100")
+    return weights
+
+
+def find_experiment(name, auth):
+    for test in call("/admin/ab-tests", headers=auth):
+        if test["name"] == name:
+            return {
+                "description": test.get("description"),
+                "variants": {item["variant"]: item["weight"] for item in test["variants"]},
+                "default": test.get("defaultVariant"),
+                "winner": test.get("winningVariant"),
+                "offline": bool(test.get("isOffline")),
+                "conditions": conditions_of(test),
+            }
+    return None
+
+
+def create_experiment(args):
+    name, description = args.name, args.description.strip()
+    if not name or name != name.strip() or len(name) > 128:
+        raise SystemExit("实验名不能为空、首尾不能有空格，最长 128 个字符")
+    if not description or len(description) > 255:
+        raise SystemExit("描述写是哪个需求建的，最长 255 个字符")
+    weights = parse_variants(args.variant)
+    default = args.default or next(iter(weights))
+    if default not in weights:
+        raise SystemExit(f"默认组 {default} 不在分组里，有的是：{'、'.join(weights)}")
+    auth = admin_auth()
+    existing = find_experiment(name, auth)
+    if existing:
+        show({"name": name, "created": False, **existing})
+        return 0
+    body = {
+        "name": name,
+        "description": description,
+        "variants": [{"variant": variant, "weight": weight} for variant, weight in weights.items()],
+        "defaultVariant": default,
+    }
+    call("/admin/ab-test/create", body=body, headers=auth)
+    actual = find_experiment(name, auth)
+    if not actual or (actual["variants"], actual["default"]) != (weights, default):
+        raise SystemExit(f"{name} 建完后查到的配置不对：{json.dumps(actual, ensure_ascii=False)}")
+    show({"name": name, "created": True, **actual})
     return 0
 
 
@@ -361,6 +434,14 @@ def main():
     restorer = commands.add_parser("restore-group", help="把 set-group 改过的实验全部改回去")
     restorer.add_argument("id")
     restorer.set_defaults(run=restore_group)
+    creator = commands.add_parser("create-experiment", help="在测试环境新建实验，已经有同名的就只打印它的配置")
+    creator.add_argument("name", help="代码里登记的实验名")
+    creator.add_argument(
+        "--variant", action="append", required=True, help="组名或 组名=比例，每组写一次；都不写比例时第一组 100"
+    )
+    creator.add_argument("--default", help="默认组，不写就是第一组")
+    creator.add_argument("--description", required=True, help="哪个需求建的")
+    creator.set_defaults(run=create_experiment)
     args = parser.parse_args()
     return args.run(args)
 
