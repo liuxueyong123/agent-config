@@ -535,5 +535,82 @@ class LaneRunTests(unittest.TestCase):
             self.assertEqual(bad.returncode, 2)
 
 
+# 假的 pi、agy：第 n 次被调用时照 replies.json 的第 n 项回答，提示词记进 asked.txt。
+FAKE_AGENT = """#!/usr/bin/env python3
+import json, pathlib, sys, time
+here = pathlib.Path(__file__).parent
+asked = here / "asked.txt"
+count = len(asked.read_text().splitlines()) if asked.exists() else 0
+text = " ".join(sys.argv[1:])
+with asked.open("a") as log:
+    log.write(("连通测试" if "只回复 OK" in text else "审查") + "\\n")
+reply = json.loads((here / "replies.json").read_text())[count]
+time.sleep(reply.get("sleep", 0))
+sys.stdout.write(reply.get("out", ""))
+sys.stderr.write(reply.get("err", ""))
+sys.exit(reply.get("code", 0))
+"""
+OK = {"out": "OK"}
+FOUND = '{"findings":[{"title":"问题"}]}'
+
+
+class LaneAgentTests(unittest.TestCase):
+    def lane(self, agent, replies, **env):
+        with tempfile.TemporaryDirectory(prefix="lane-agent-") as name:
+            root = Path(name)
+            for fake in ("pi", "agy"):
+                (root / fake).write_text(FAKE_AGENT)
+                (root / fake).chmod(0o755)
+            (root / "replies.json").write_text(json.dumps(replies))
+            (root / "repo.txt").write_text(f"{root}\n")
+            (root / "tpl.md").write_text("审一审\n")
+            result = run(
+                ["bash", str(LANE), agent, "run", "review-x", str(root / "tpl.md"), str(root)],
+                env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}", **env},
+            )
+            return result.returncode, result.stdout, (root / "asked.txt").read_text().split(), (root / "out/review-x.json").read_text()
+
+    def test_unreachable_service_is_reported_without_running_the_review(self):
+        # 卡着不回的只试一次；马上报错的再试一次。
+        for replies, probe_timeout, asked, status in (
+            ([{"sleep": 30}], "5", 1, 124),
+            ([{"err": "Connection error.", "code": 1}] * 2, "20", 2, 1),
+        ):
+            code, printed, calls, _ = self.lane("pi", replies, CROSS_REVIEW_PROBE_TIMEOUT=probe_timeout)
+            self.assertEqual((code, calls), (5, ["连通测试"] * asked), printed)
+            self.assertIn("UNAVAILABLE review-x", printed)
+            self.assertIn(f"exit={status}", printed)
+        code, _, calls, _ = self.lane("pi", [{"code": 1}, OK, {"out": FOUND}])
+        self.assertEqual((code, calls), (0, ["连通测试", "连通测试", "审查"]))
+
+    def test_quota_is_waited_for_only_when_it_resets_soon(self):
+        def quota(left):
+            return {"err": f"error: Individual quota reached. Resets in {left}.", "code": 3}
+
+        code, printed, calls, out = self.lane("agy", [OK, quota("0m1s"), OK, {"out": FOUND}])
+        self.assertEqual((code, calls), (0, ["连通测试", "审查"] * 2), printed)
+        self.assertEqual(out, FOUND)
+        code, printed, calls, _ = self.lane("agy", [quota("1h2m3s")])
+        self.assertEqual((code, calls), (5, ["连通测试"]), printed)
+
+    def test_failed_review_can_be_rerun_and_leaves_no_result(self):
+        code, printed, _, out = self.lane("pi", [OK, {"err": "Connection error.", "code": 1}])
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("FAILED review-x exit=1", printed)
+        code, _, _, _ = self.lane("agy", [OK, {"err": "Verification Required https://accounts.google.com/x", "code": 3}])
+        self.assertEqual(code, 3)
+
+    def test_output_is_reduced_to_the_json_or_rejected(self):
+        code, _, _, out = self.lane("pi", [OK, {"out": f"审完了，改动 {{很小}}：\n```json\n{FOUND}\n```"}])
+        self.assertEqual((code, json.loads(out)), (0, json.loads(FOUND)))
+        code, _, _, out = self.lane("pi", [OK, {"out": FOUND + '\n没有问题时才输出 {"findings":[]}'}])
+        self.assertEqual((code, json.loads(out)), (0, json.loads(FOUND)))
+        # 第二个的正文里引用了空结果，不能把它当成这次的结果。
+        for broken in (FOUND[:-3], '{"findings":[{"title":"输出 {"findings":[]} 时会丢"}]}', "没有问题"):
+            code, printed, _, out = self.lane("pi", [OK, {"out": broken}])
+            self.assertEqual((code, out), (4, broken))
+            self.assertIn("BAD_OUTPUT review-x", printed)
+
+
 if __name__ == "__main__":
     unittest.main()

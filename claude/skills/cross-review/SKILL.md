@@ -44,7 +44,14 @@ bash <skill-dir>/scripts/lane.sh claude review code-simplification "$BATCH"
 - 每个审查目录 4 个后台 Bash（`run_in_background: true`），分别运行 `bash <skill-dir>/scripts/lane.sh <pi|agy> review <code-review-and-quality|code-simplification> "$BATCH"`。
 - 每个审查目录 2 个 Agent（`subagent_type: general-purpose`），prompt 为：「读取 `<lane.sh 输出的 PROMPT 路径>`，严格按其中要求执行，最终回复只包含要求的 JSON。」
 
-lane 的结果分别是 `$BATCH/out/review-<agent>-<skill>.json`（pi、agy），以及 Agent 的最终回复（claude）。lane 打印 `FAILED` 或 Agent 没有给出 JSON 时，读对应的 `.err` 判断原因，重跑一次；仍失败的 lane 记为缺失，用其余结果继续。lane 打印 `NEEDS_VERIFICATION` 时，说明服务端要求验证 agy 账号，重跑也会失败：不重跑，直接记为缺失，并立即把它打印的验证链接发给用户。
+lane 的结果分别是 `$BATCH/out/review-<agent>-<skill>.json`（pi、agy），以及 Agent 的最终回复（claude）。没成的 lane 看它最后打印的是什么：
+
+- **`FAILED`，或 Agent 没有给出 JSON**：读对应的 `.err` 判断原因，重跑一次；仍失败的记为缺失。
+- **`UNAVAILABLE`**：服务不通，或者额度短时间内恢复不了。不重跑，直接记为缺失。lane.sh 开跑前自己测过连通，额度 10 分钟内能恢复的也已经等过，不要另外排队等恢复。
+- **`BAD_OUTPUT`**：有输出，但不是能解析的 JSON。读那份输出，内容完整、只是格式错的（比如引号没转义）直接用；被截断或者没给出结论的，照 `FAILED` 处理。
+- **`NEEDS_VERIFICATION`**：服务端要求验证 agy 账号，重跑也会失败。不重跑，直接记为缺失，并立即把它打印的验证链接发给用户。
+
+有缺失就用其余结果继续，不停下来等用户。
 
 完成标准：所有 lane 都已返回结果或被记为缺失。
 
@@ -56,14 +63,14 @@ lane 的结果分别是 `$BATCH/out/review-<agent>-<skill>.json`（pi、agy）�
 
 ## 4. 交叉复核
 
-nit 不送复核，留到终审直接判断。其余每条分配给一个没有提出它的 agent；三家都提出的交给 claude。满足这条前提时，尽量让三家的条数均衡。
+nit 不送复核，留到终审直接判断。其余每条分配给一个没有提出它的 agent；三家都提出的交给 claude。满足这条前提时，尽量让三家的条数均衡。**第 2 步里有 lane 记为缺失的 agent 当作不可用，不分给它**；这样一来没有别的 agent 可分时，交给一个新的 claude 复核 Agent。
 
 把分配结果写成 `$WORKDIR/verify-<agent>.json`（数组，每项包含 id、file、line、severity、title、evidence、suggestion），然后在同一条消息里并行启动有分配的复核 lane：
 
 - pi、agy：后台 Bash 运行 `bash <skill-dir>/scripts/lane.sh <agent> verify "$WORKDIR"`，结果在 `$WORKDIR/out/verify-<agent>.json`。
 - claude：先运行 `bash <skill-dir>/scripts/lane.sh claude verify "$WORKDIR"` 渲染提示词，再用一个 general-purpose Agent 执行，prompt 写法同第 2 步。
 
-复核 lane 失败时，把它负责的问题改交给一个新的 claude 复核 Agent。审查阶段 agy 已经打印过 `NEEDS_VERIFICATION` 时，分配时把 agy 当作不可用。
+复核 lane 没成时不重跑，把它负责的问题改交给一个新的 claude 复核 Agent；`BAD_OUTPUT` 仍照第 2 步先看内容能不能用。
 
 完成标准：每条送审问题都有 verdict。
 

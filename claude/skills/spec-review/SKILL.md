@@ -46,7 +46,14 @@ WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/spec-review.XXXXXX")"
 
   审 spec 用 agy 的 high 档和 pi 的最高思考强度；lane.sh 的默认值是给审大 diff 定的，审 spec 不用。
 
-视角写 `completeness` 或 `buildability`。所有 lane 在同一条消息里发出。lane 打印 `FAILED` 或子代理没给出 JSON 时，读对应的 `.err` 判断原因，重跑一次；仍失败的记为缺失。打印 `NEEDS_VERIFICATION` 时不重跑，记为缺失，并把它打印的验证链接告诉用户。
+视角写 `completeness` 或 `buildability`。所有 lane 在同一条消息里发出。没成的 lane 看它最后打印的是什么：
+
+- **`FAILED`，或子代理没给出 JSON**：读对应的 `.err` 判断原因，重跑一次；仍失败的记为缺失。
+- **`UNAVAILABLE`**：服务不通，或者额度短时间内恢复不了。不重跑，直接记为缺失，也不另外排队等恢复（10 分钟内能恢复的，lane 自己等过了）。
+- **`BAD_OUTPUT`**：有输出，但不是能解析的 JSON。读那份输出，内容完整、只是格式错的直接用；被截断或者没给出结论的，照 `FAILED` 处理。
+- **`NEEDS_VERIFICATION`**：不重跑，记为缺失，并把它打印的验证链接告诉用户。
+
+有缺失就用其余结果继续，不停下来等用户。
 
 完成标准：每个 lane 都有结果或记为缺失。
 
@@ -60,11 +67,11 @@ WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/spec-review.XXXXXX")"
 
 建议项不送复核，留到终审直接判断。
 
-- **跨模型档**：每条阻塞项分给一个没有提出它的 agent，三家都提出的交给 claude，尽量均衡；第 2 步里打印过 `NEEDS_VERIFICATION` 或记为缺失的 agent 不分。分配结果写成 `$WORKDIR/verify-<agent>.json`（数组，每项含 id、section、quote、title、evidence、suggestion），然后并行运行复核 lane，结果在 `$WORKDIR/out/verify-<agent>.json`：
+- **跨模型档**：每条阻塞项分给一个没有提出它的 agent，三家都提出的交给 claude，尽量均衡；第 2 步里有 lane 记为缺失的 agent 不分，这样一来没有别的 agent 可分时，交给一个新的 claude 复核子代理。分配结果写成 `$WORKDIR/verify-<agent>.json`（数组，每项含 id、section、quote、title、evidence、suggestion），然后并行运行复核 lane，结果在 `$WORKDIR/out/verify-<agent>.json`：
   - pi、agy 用后台 Bash，模型档位和第 2 步一样：`CROSS_REVIEW_AGY_MODEL=gemini-4-neon-high CROSS_REVIEW_PI_THINKING=max bash <lane> <agent> run verify-<agent> <skill-dir>/prompts/verify.md "$WORKDIR"`。
   - claude 用同样的命令只渲染，再交给一个 general-purpose 子代理。
 
-  复核 lane 失败时，把它的条目改交给一个新的 claude 复核子代理。
+  复核 lane 没成时不重跑（`BAD_OUTPUT` 照第 2 步先看内容能不能用），把它的条目改交给一个新的 claude 复核子代理。
 - **单模型档**：你自己逐条复核，做法同下一步。
 
 完成标准：每条阻塞项都有 verdict。
