@@ -18,6 +18,7 @@
 - `skills/deevid-test-account/`：用 Deevid 测试账号登录测试环境。每个账号对应 ego 里一个同名 profile，`scripts/account.py` 列清单、打开页面、没登录时自动登录并查套餐和积分，`set-group`、`restore-group` 通过测试环境的管理接口切换和恢复账号的实验分组，`create-experiment` 在测试环境新建实验（已有同名的只打印、不改）；`scripts/e2e.mjs` 是 e2e 共用的浏览器函数（点击、截图、调接口、画布、对话、等生成）。账号清单在本机的 `~/.config/deevid-e2e/accounts.json`，密码在钥匙串（服务名 `deevid-e2e`，账户名是账号 id，管理密钥是 `admin-key`），都不进仓库；换电脑时要重新建 profile、清单和钥匙串条目。
 - `claude/skills/spec-review/`：Claude Code 专有的 spec 审查 skill。从“完整和一致”“能不能照着实现”两个视角审一份 spec，复核阻塞项后输出清单；默认单模型，跨模型档加 pi、agy，模型和思考强度用 `lane.sh` 的默认值，单个 lane 最多等 15 分钟。通过 `cross-review` 的 `lane.sh run` 调用 pi、agy。
 - `claude/skills/review-recheck/`：Claude Code 专有的复核轮 skill，spec 和代码通用：只判断上一轮阻塞项解决没有，只在这一轮的修改里找新问题，输出这一轮的阻塞数。
+- `claude/skills/prd-check/`：开发之前对照现有代码确认产品需求文档的做法，由 personal-agent 的运行时派活时点名使用，只有它开的 Claude Code 会话会读到。流程结果的写法和那边的 `src/core/prd-check.ts` 是一套，设计见那边的 `docs/phases/09u-需求确认.md`；写评论照 `dev-flow-stage` 的 `stages/product-doc.md`。
 - `claude/skills/cross-review/`：Claude Code 专有的跨模型代码 review skill。由 Claude Code 编排，并行启动 Claude 子代理和 `pi`、`agy` 非交互进程，按上面两个审查 skill 审查改动，交叉复核后输出需要修复的问题清单。pi、agy 开跑前先测连通，不通的记为缺失，用其余结果继续。依赖 Claude Code 的 Agent 工具，以及同级安装的 `quick-review` 提供的 diff 收集脚本和审查模板。只在显式调用或明确要求跨模型、多模型 review 时触发。
 - `pi/APPEND_SYSTEM.md`：Pi 专有的系统提示追加段，通过 `~/.pi/agent/APPEND_SYSTEM.md` 加载，用于补充过程播报等行为约束。
 - `pi/extensions/`：Pi 专有扩展，逐个链接到 `~/.pi/agent/extensions/`，当前包含 `exit-alias`、`skill-shortcuts`、`task-timer` 和 `tool-preview-lines`。
